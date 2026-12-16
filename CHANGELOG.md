@@ -4,6 +4,12 @@
 
 ## 未发布
 
+### Phase 2 · 蒸馏、隐私策略与 Skill Testing
+
+- 新增 `openai` SDK 依赖及统一 LLM 适配层（`src/cw/llm.py`），支持版本化 Prompt 模板、不可信材料 XML 转义隔离、按 Vault 生效的远程 LLM 隐私策略及交互确认，禁止本地失败静默回退云端。
+- 新增 `cw distill` 命令（`src/cw/distiller.py`），支持课程两阶段蒸馏为 Skill 草稿、项目文档蒸馏为 Background 草稿、长对话蒸馏为 History 草稿（写入 `histories/drafts/` 且独占不覆盖）；所有 AI 产出强制 `status: draft`。
+- 新增 `cw skill-test` 命令（`src/cw/skill_eval.py`），支持三层测试（静态检查、自动输出检查、可选 LLM Judge），在 `packages/<vault>/skill_evals/` 下保存不可变审计报告并强制保留人工审核环节。
+
 ### Phase 1 · 本地资产管理（已对齐 V1.2）
 
 - 新增 `cw init`、`cw index` 和 `cw search`，支持四类资产、中文关键词检索、文档指纹和 Token 估算。

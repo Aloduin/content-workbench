@@ -3,9 +3,10 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .exceptions import VaultAccessError
+from .llm import DEFAULT_TEMPLATES, LLMSettings
 from .models import FOLDERS, Scope, parse_yaml
 from .vault import Binding, checked_path
 
@@ -17,11 +18,14 @@ class Registration(BaseModel):
     root: str
     allowed_source_scopes: list[Scope]
     shared_asset_types: list[Literal["skill"]]
+    allow_remote_llm: bool | None = None
+    require_confirmation_for_remote: bool | None = None
 
 
 class Settings(BaseModel):
     default_vault: Literal["personal", "work"] | None = None
     vaults: dict[str, Registration]
+    llm: LLMSettings = Field(default_factory=LLMSettings)
 
 
 def workspace(home: Path | None = None) -> Path:
@@ -42,7 +46,9 @@ def initialize(home: Path) -> None:
         folders.extend(
             [
                 f"vaults/{vault}/histories/drafts",
+                f"vaults/{vault}/skills/stage1",
                 f"packages/{vault}",
+                f"packages/{vault}/skill_evals",
                 f"sources/{vault}/conversations",
             ]
         )
@@ -50,6 +56,11 @@ def initialize(home: Path) -> None:
         folders.extend(f"sources/{scope}/{kind}" for kind in ("documents", "courses"))
     for folder in folders:
         checked_path(home, folder).mkdir(exist_ok=True, parents=True)
+    for name, content in DEFAULT_TEMPLATES.items():
+        tpl = checked_path(home, f"templates/{name}.md")
+        if not tpl.exists():
+            with tpl.open("x", encoding="utf8") as out:
+                out.write(content)
     config = checked_path(home, "config/settings.yaml")
     if not config.exists():
         defaults = {
@@ -66,6 +77,22 @@ def initialize(home: Path) -> None:
                 "default_provider": "local",
                 "allow_remote_llm": False,
                 "require_confirmation_for_remote": True,
+                "providers": {
+                    "local": {
+                        "kind": "openai_compatible",
+                        "base_url": "http://127.0.0.1:8000/v1",
+                        "api_key_env": "CW_LOCAL_API_KEY",
+                        "default_model": "local-model",
+                        "remote": False,
+                    },
+                    "remote": {
+                        "kind": "openai_compatible",
+                        "base_url_env": "CW_REMOTE_BASE_URL",
+                        "api_key_env": "CW_REMOTE_API_KEY",
+                        "default_model": "remote-model",
+                        "remote": True,
+                    },
+                },
             },
             "tokenizer": {"default_encoding": "cl100k_base"},
             "compiler": {"version": "1.2.0", "default_token_budget": 8000},
@@ -76,15 +103,20 @@ def initialize(home: Path) -> None:
         pass
 
 
-def bind(home: Path, vault: str | None) -> Binding:
+def load_settings(home: Path) -> Settings:
     home = home.resolve()
     path = checked_path(home, "config/settings.yaml")
     if not path.is_file():
         raise VaultAccessError("Run cw init first")
     try:
-        settings = Settings.model_validate(parse_yaml(path.read_text("utf8")))
+        return Settings.model_validate(parse_yaml(path.read_text("utf8")))
     except (ValidationError, ValueError, yaml.YAMLError) as exc:
         raise VaultAccessError("Invalid workspace registry") from exc
+
+
+def bind(home: Path, vault: str | None) -> Binding:
+    home = home.resolve()
+    settings = load_settings(home)
     name = settings.default_vault if vault is None else vault
     if name not in VAULTS or name not in settings.vaults:
         raise VaultAccessError("Select --vault personal or --vault work")
@@ -92,4 +124,21 @@ def bind(home: Path, vault: str | None) -> Binding:
     scopes = frozenset(rule.allowed_source_scopes)
     if rule.root != f"vaults/{name}" or not scopes <= {name, "shared"}:
         raise VaultAccessError("Invalid Vault registration")
-    return Binding(home, name, scopes, "skill" in rule.shared_asset_types)
+    allow_remote = (
+        rule.allow_remote_llm
+        if rule.allow_remote_llm is not None
+        else settings.llm.allow_remote_llm
+    )
+    require_confirm = (
+        rule.require_confirmation_for_remote
+        if rule.require_confirmation_for_remote is not None
+        else settings.llm.require_confirmation_for_remote
+    )
+    return Binding(
+        home,
+        name,
+        scopes,
+        "skill" in rule.shared_asset_types,
+        allow_remote_llm=allow_remote,
+        require_confirmation_for_remote=require_confirm,
+    )

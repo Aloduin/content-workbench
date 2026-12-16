@@ -4,3 +4,7 @@ class WorkbenchError(Exception):
 
 class VaultAccessError(WorkbenchError):
     """A denied path, binding or source reference."""
+
+
+class RemotePolicyError(VaultAccessError):
+    """A denied or unconfirmed remote LLM call."""

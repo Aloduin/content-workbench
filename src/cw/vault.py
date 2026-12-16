@@ -41,6 +41,8 @@ class Binding:
     vault: str
     scopes: frozenset[str]
     shared_skills: bool
+    allow_remote_llm: bool = False
+    require_confirmation_for_remote: bool = True
 
     def source(self, scope: str, relative: str, *, shared: bool = False) -> Path:
         if (
