@@ -39,7 +39,13 @@ def initialize(home: Path) -> None:
     folders = ["config", "index", "templates", "vaults/shared/skills"]
     for vault in VAULTS:
         folders.extend(f"vaults/{vault}/{folder}" for folder in FOLDERS)
-        folders.extend([f"packages/{vault}", f"sources/{vault}/conversations"])
+        folders.extend(
+            [
+                f"vaults/{vault}/histories/drafts",
+                f"packages/{vault}",
+                f"sources/{vault}/conversations",
+            ]
+        )
     for scope in (*VAULTS, "shared"):
         folders.extend(f"sources/{scope}/{kind}" for kind in ("documents", "courses"))
     for folder in folders:
@@ -62,7 +68,7 @@ def initialize(home: Path) -> None:
                 "require_confirmation_for_remote": True,
             },
             "tokenizer": {"default_encoding": "cl100k_base"},
-            "compiler": {"version": "1.1.0", "default_token_budget": 8000},
+            "compiler": {"version": "1.2.0", "default_token_budget": 8000},
         }
         with config.open("x", encoding="utf8") as out:
             yaml.safe_dump(defaults, out, sort_keys=False)

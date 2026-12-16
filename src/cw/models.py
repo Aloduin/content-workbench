@@ -1,4 +1,4 @@
-"""V1.1 reusable assets. Paths and Vault ownership are checked outside the schema."""
+"""V1.1 + V1.2 reusable assets. Paths and Vault ownership are checked outside the schema."""
 
 import re
 from datetime import date
@@ -18,6 +18,16 @@ from pydantic import (
 Scope = Literal["personal", "work", "shared"]
 AssetType = Literal["skill", "history", "background", "recipe"]
 Identifier = Annotated[str, Field(pattern=r"^[\w.-]+$")]
+SkillRef = Annotated[str, Field(pattern=r"^(?:shared:)?[\w.-]+$")]
+Hash = Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
+CacheKey = Annotated[str, Field(pattern=r"^(?:sha256:)?[0-9a-f]{64}$")]
+UUIDText = Annotated[
+    str,
+    Field(
+        pattern=r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    ),
+]
+Provenance = Literal["private_retained", "shared_source"]
 Priority = Literal["normal", "high"]
 Text = Annotated[str, Field(min_length=1, pattern=r"\S")]
 FOLDERS = {
@@ -41,8 +51,15 @@ class Schema(BaseModel):
 class SourceRef(Schema):
     source_scope: Scope
     path: Text
-    content_hash: Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
+    content_hash: Hash
     locator: dict[str, int | str] | None = None
+
+
+class PublicationRecord(Schema):
+    publication_id: UUIDText
+    version: Text
+    shared_content_hash: Hash
+    published_at: date | None = None
 
 
 class Session(SourceRef):
@@ -82,15 +99,24 @@ class BackgroundAsset(Card):
     updated_at: date
     token_estimate: int = Field(default=0, ge=0)
     source_refs: list[SourceRef] = Field(default_factory=list)
+    promoted_from_cache_key: CacheKey | None = None
 
 
 class HistoryAsset(Card):
     type: Literal["history"]
     snapshot_date: date
-    status: Literal["active", "archived"]
+    status: Literal["draft", "active", "archived"]
+    previous_snapshot_id: Identifier | None = None
     source_sessions: list[Session]
     decisions: list[Decision]
     open_tasks: list[Task]
+    open_questions: list[Text] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def check_previous_snapshot(self) -> "HistoryAsset":
+        if self.previous_snapshot_id == self.id:
+            raise ValueError("previous_snapshot_id cannot reference self")
+        return self
 
 
 class SkillAsset(Asset):
@@ -99,9 +125,35 @@ class SkillAsset(Asset):
     version: Text
     status: Literal["draft", "verified", "deprecated"]
     priority: Priority = "normal"
-    source_course: Text
+    source_course: Text | None = None
     source_refs: list[SourceRef]
+    publications: list[PublicationRecord] = Field(default_factory=list)
+    publication_id: UUIDText | None = None
+    provenance: Provenance | None = None
     triggers: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def check_provenance(self) -> "SkillAsset":
+        if self.provenance is None:
+            if self.source_course is None:
+                raise ValueError("source_course is required for non-shared skills")
+            if self.publication_id is not None:
+                raise ValueError("publication_id requires provenance")
+        elif self.provenance == "private_retained":
+            if self.publication_id is None:
+                raise ValueError("private_retained requires publication_id")
+            if self.source_course is not None:
+                raise ValueError("private_retained must omit source_course")
+            if self.publications:
+                raise ValueError("shared skill copy must not include publications")
+        elif self.provenance == "shared_source":
+            if self.source_course is None:
+                raise ValueError("shared_source requires source_course")
+            if not self.source_refs:
+                raise ValueError("shared_source requires shared source_refs")
+            if self.publications:
+                raise ValueError("shared skill copy must not include publications")
+        return self
 
 
 class Reserve(Schema):
@@ -127,6 +179,10 @@ class Choice(Selection):
     id: Identifier
 
 
+class SkillChoice(Selection):
+    id: SkillRef
+
+
 class Document(Selection):
     doc_id: Identifier
 
@@ -134,7 +190,7 @@ class Document(Selection):
 class LayerOne(Schema):
     backgrounds: list[Choice] = Field(default_factory=list)
     histories: list[Choice] = Field(default_factory=list)
-    skills: list[Choice] = Field(default_factory=list)
+    skills: list[SkillChoice] = Field(default_factory=list)
 
 
 class Policy(Schema):

@@ -17,7 +17,14 @@ from pydantic import ValidationError
 
 from .database import database
 from .exceptions import VaultAccessError, WorkbenchError
-from .models import FOLDERS, AssetType, RecipeAsset, Reusable, load_asset
+from .models import (
+    FOLDERS,
+    AssetType,
+    HistoryAsset,
+    RecipeAsset,
+    Reusable,
+    load_asset,
+)
 from .vault import Binding, checked_path
 
 TOKENIZER = "cl100k_base"
@@ -90,16 +97,20 @@ def asset_files(binding: Binding, owner: str) -> Iterator[tuple[Path, str, str]]
     for folder, kind in FOLDERS.items():
         if owner == "shared" and kind != "skill":
             continue
-        directory = checked_path(binding.home, f"vaults/{owner}/{folder}")
-        for child in sorted(directory.iterdir()):
-            if child.suffix.lower() not in (
-                {".yaml", ".yml"} if kind == "recipe" else {".md"}
-            ):
-                continue
-            relative = child.relative_to(binding.home).as_posix()
-            path = binding.asset_path(owner, relative)
-            if path.is_file():
-                yield path, relative, kind
+        suffixes = {".yaml", ".yml"} if kind == "recipe" else {".md"}
+        directories = [checked_path(binding.home, f"vaults/{owner}/{folder}")]
+        if owner != "shared" and kind == "history":
+            drafts = checked_path(binding.home, f"vaults/{owner}/histories/drafts")
+            if drafts.is_dir():
+                directories.append(drafts)
+        for directory in directories:
+            for child in sorted(directory.iterdir()):
+                if child.suffix.lower() not in suffixes:
+                    continue
+                relative = child.relative_to(binding.home).as_posix()
+                path = binding.asset_path(owner, relative)
+                if path.is_file():
+                    yield path, relative, kind
 
 
 def parse(path: Path, raw: bytes, kind: str) -> tuple[Reusable, str]:
@@ -122,10 +133,20 @@ def validate_recipe(
 ) -> None:
     params = permissions(binding)
     for group, items in recipe.l1_assets:
+        allow_shared = group == "skills"
         for item in items:
+            target_vault, target_id = binding.parse_asset_ref(
+                item.id, allow_shared=allow_shared
+            )
             row = db.execute(
-                f"SELECT 1 FROM assets_meta a WHERE a.id=:id AND a.type=:type AND {VISIBLE}",
-                {**params, "id": item.id, "type": FOLDERS[group]},
+                f"""SELECT 1 FROM assets_meta a
+                WHERE a.vault=:target_vault AND a.id=:id AND a.type=:type AND {VISIBLE}""",
+                {
+                    **params,
+                    "target_vault": target_vault,
+                    "id": target_id,
+                    "type": FOLDERS[group],
+                },
             ).fetchone()
             if not row:
                 raise VaultAccessError("Recipe asset missing or denied")
@@ -137,6 +158,24 @@ def validate_recipe(
         ).fetchone()
         if not row:
             raise VaultAccessError("Recipe document missing or denied")
+
+
+def validate_history_links(
+    db: sqlite3.Connection, binding: Binding, histories: list[HistoryAsset]
+) -> None:
+    for history in histories:
+        if history.previous_snapshot_id is None:
+            continue
+        row = db.execute(
+            """SELECT project FROM assets_meta
+            WHERE vault=? AND id=? AND type='history'""",
+            (binding.vault, history.previous_snapshot_id),
+        ).fetchone()
+        if not row or row["project"] != history.project:
+            raise WorkbenchError(
+                f"History '{history.id}' references invalid previous_snapshot_id "
+                f"'{history.previous_snapshot_id}' for project '{history.project}'"
+            )
 
 
 def insert_asset(
@@ -176,7 +215,7 @@ def insert_asset(
         )
     except sqlite3.IntegrityError as exc:
         raise WorkbenchError(
-            f"Duplicate asset ID or path at {relative}. V1.1 requires globally unique IDs."
+            f"Duplicate asset ID '{asset.id}' or path at {relative} in vault '{owner}'."
         ) from exc
     db.execute(
         "INSERT INTO assets_fts VALUES (?,?,?,?,?,?)",
@@ -203,8 +242,10 @@ def index(binding: Binding, rebuild: bool = False, *, list_docs: bool = False) -
                 db.execute("INSERT INTO documents VALUES (?,?,?,?)", row)
                 counts["documents"] += 1
         recipes = []
+        histories = []
         pending = []
         for owner in owners:
+            seen_ids: dict[str, str] = {}
             old = {
                 r["rel_path"]: r
                 for r in db.execute(
@@ -215,11 +256,18 @@ def index(binding: Binding, rebuild: bool = False, *, list_docs: bool = False) -
             for path, relative, kind in asset_files(binding, owner):
                 raw = path.read_bytes()
                 asset, body = parse(path, raw, kind)
-                if owner == "shared" and asset.status != "verified":
-                    continue
+                binding.validate_asset_policy(owner, asset)
+                if asset.id in seen_ids:
+                    raise WorkbenchError(
+                        f"Duplicate asset ID '{asset.id}' in vault '{owner}': "
+                        f"{seen_ids[asset.id]} and {relative}"
+                    )
+                seen_ids[asset.id] = relative
                 scopes = binding.validate_refs(owner, asset)
                 if isinstance(asset, RecipeAsset):
                     recipes.append(asset)
+                elif isinstance(asset, HistoryAsset) and owner == binding.vault:
+                    histories.append(asset)
                 counts["assets"] += 1
                 checksum = digest(raw)
                 if (
@@ -237,6 +285,7 @@ def index(binding: Binding, rebuild: bool = False, *, list_docs: bool = False) -
         for entry in pending:
             insert_asset(db, *entry)
         counts["updated"] = len(pending)
+        validate_history_links(db, binding, histories)
         for recipe in recipes:
             validate_recipe(db, binding, recipe)
         if list_docs:
@@ -265,7 +314,7 @@ def search(
             f"""SELECT a.* FROM assets_fts f
           JOIN assets_meta a ON a.id=f.id AND a.vault=f.vault AND a.type=f.type
           WHERE assets_fts MATCH :query AND {VISIBLE}
-          AND (:type IS NULL OR a.type=:type) ORDER BY rank,a.id""",
+          AND (:type IS NULL OR a.type=:type) ORDER BY rank,a.vault,a.id""",
             params,
         )
         for row in rows:
@@ -276,6 +325,7 @@ def search(
             if digest(raw) != row["content_hash"]:
                 continue
             asset, _ = parse(path, raw, row["type"])
+            binding.validate_asset_policy(row["vault"], asset)
             binding.validate_refs(row["vault"], asset)
             if isinstance(asset, RecipeAsset):
                 validate_recipe(db, binding, asset)
