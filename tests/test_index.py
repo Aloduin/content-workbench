@@ -1,6 +1,8 @@
 import json
 import os
+import sqlite3
 import subprocess
+import uuid
 from pathlib import Path
 
 import pytest
@@ -13,6 +15,7 @@ from cw.database import database
 from cw.exceptions import VaultAccessError, WorkbenchError
 from cw.indexer import digest, index, search
 from cw.models import HEADINGS, dump_asset, load_asset
+from cw.vault import is_draft_history_path
 
 
 @pytest.fixture
@@ -32,30 +35,55 @@ def save(home, rel, data, body=""):
     return path
 
 
-def skill(home, owner, key, status="verified", refs=None):
+def skill(
+    home,
+    owner,
+    key,
+    status="verified",
+    refs=None,
+    *,
+    filename=None,
+    title="系统设计 EEG",
+    extra=None,
+):
+    data = {
+        "id": key,
+        "type": "skill",
+        "title": title,
+        "version": "1.0.0",
+        "status": status,
+        "source_refs": refs or [],
+        "tags": ["架构"],
+    }
+    if owner == "shared":
+        data["provenance"] = "private_retained"
+        data["publication_id"] = str(uuid.uuid5(uuid.NAMESPACE_DNS, f"{owner}:{key}"))
+    else:
+        data["source_course"] = "unknown"
+    if extra:
+        data.update(extra)
+    name = filename or f"{key}.md"
     return save(
         home,
-        f"vaults/{owner}/skills/{key}.md",
-        {
-            "id": key,
-            "type": "skill",
-            "title": "系统设计 EEG",
-            "version": "1.0.0",
-            "status": status,
-            "source_course": "unknown",
-            "source_refs": refs or [],
-            "tags": ["架构"],
-        },
+        f"vaults/{owner}/skills/{name}",
+        data,
         "\n".join("## " + h + "\n质量控制" for h in HEADINGS),
     )
 
 
-def recipe(home, doc_id, skill_id):
+def recipe(
+    home, doc_id, skill_id, *, vault="work", recipe_id="r1", filename="test.yaml"
+):
+    skills = (
+        [{"id": sid, "required": True} for sid in skill_id]
+        if isinstance(skill_id, list)
+        else [{"id": skill_id, "required": True}]
+    )
     return save(
         home,
-        "vaults/work/recipes/test.yaml",
+        f"vaults/{vault}/recipes/{filename}",
         {
-            "id": "r1",
+            "id": recipe_id,
             "type": "recipe",
             "name": "设计方案",
             "description": "EEG",
@@ -72,7 +100,7 @@ def recipe(home, doc_id, skill_id):
                     "xml_overhead": 250,
                 },
             },
-            "l1_assets": {"skills": [{"id": skill_id, "required": True}]},
+            "l1_assets": {"skills": skills},
             "l2_sources": [{"doc_id": doc_id, "required": True}],
             "l3_policy": {
                 "mode": "off",
@@ -95,7 +123,6 @@ def test_scoped_search_and_rebuild(home):
     for owner in ("work", "personal", "shared"):
         skill(home, owner, owner)
         (home / f"sources/{owner}/documents/same.md").write_text("EEG", "utf8")
-    skill(home, "shared", "draft", "draft")
     assert index(work) == {"assets": 2, "documents": 2, "updated": 2}
     with database(home) as db:
         before = dict(db.execute("SELECT source_scope,doc_id FROM documents"))
@@ -112,6 +139,53 @@ def test_scoped_search_and_rebuild(home):
     assert len(search(work, "架构", limit=1)) == 1
     assert not search(work, "EEG", "history")
     assert ids(work, 'EEG" OR *') == set()
+
+
+def test_same_id_across_vaults_and_explicit_shared_refs(home):
+    work = bind(home, "work")
+    personal = bind(home, "personal")
+    (home / "sources/work/documents/doc.md").write_text("x", "utf8")
+    for owner, title in (
+        ("personal", "个人系统设计 EEG"),
+        ("work", "工作系统设计 EEG"),
+        ("shared", "共享系统设计 EEG"),
+    ):
+        skill(home, owner, "skill-sd", title=title)
+    index(personal)
+    report = index(work, list_docs=True)
+    doc_id = report["sources"][0]["doc_id"]
+
+    work_hits = search(work, "EEG")
+    assert {(r["vault"], r["id"], r["title"]) for r in work_hits} == {
+        ("work", "skill-sd", "工作系统设计 EEG"),
+        ("shared", "skill-sd", "共享系统设计 EEG"),
+    }
+    personal_hits = search(personal, "EEG")
+    assert {(r["vault"], r["id"], r["title"]) for r in personal_hits} == {
+        ("personal", "skill-sd", "个人系统设计 EEG"),
+        ("shared", "skill-sd", "共享系统设计 EEG"),
+    }
+
+    # Rebuild work preserves personal rows
+    index(work, rebuild=True)
+    assert {(r["vault"], r["id"]) for r in search(personal, "EEG")} == {
+        ("personal", "skill-sd"),
+        ("shared", "skill-sd"),
+    }
+
+    # Recipe can reference both local bare ID and explicit shared:<id>
+    recipe(home, doc_id, ["skill-sd", "shared:skill-sd"])
+    index(work)
+
+    # Removing local skill-sd must NOT fall back to shared:skill-sd for bare ID
+    (home / "vaults/work/skills/skill-sd.md").unlink()
+    recipe(home, doc_id, "skill-sd")
+    with pytest.raises(VaultAccessError, match="asset"):
+        index(work)
+
+    # Explicit shared:<id> still succeeds without local skill-sd
+    recipe(home, doc_id, "shared:skill-sd")
+    index(work)
 
 
 def test_no_reads_of_other_vault(home, monkeypatch):
@@ -133,23 +207,228 @@ def test_shared_withdrawal(home):
     assert ids(work) == {"public"}
     skill(home, "shared", "public", "deprecated")
     assert not ids(work)
-    index(work)
+    with pytest.raises(WorkbenchError, match="verified"):
+        index(work)
     assert not ids(work)
     path.unlink()
     index(work)
+    assert not ids(work)
 
 
-def test_duplicate_rollback(home):
-    skill(home, "personal", "dup")
+def test_same_vault_duplicate_id_reports_both_files_and_rolls_back(home):
     work = bind(home, "work")
     skill(home, "work", "original")
-    index(bind(home, "personal"))
     index(work)
-    skill(home, "work", "dup")
-    with pytest.raises(WorkbenchError, match="Duplicate"):
+    skill(home, "work", "dup", filename="first.md")
+    skill(home, "work", "dup", filename="second.md")
+    with pytest.raises(WorkbenchError) as exc_info:
         index(work, True)
+    msg = str(exc_info.value)
+    assert "vaults/work/skills/first.md" in msg
+    assert "vaults/work/skills/second.md" in msg
     assert ids(work) == {"original"}
-    assert ids(bind(home, "personal")) == {"dup"}
+
+
+def test_history_drafts_and_previous_snapshot(home):
+    work = bind(home, "work")
+    personal = bind(home, "personal")
+    h1 = save(
+        home,
+        "vaults/work/histories/h1.md",
+        {
+            "id": "h1",
+            "type": "history",
+            "title": "主快照",
+            "project": "alpha",
+            "snapshot_date": "2026-12-10",
+            "status": "active",
+            "source_sessions": [],
+            "decisions": [],
+            "open_tasks": [],
+        },
+    )
+    h1_hash = digest(h1.read_bytes())
+    for draft_id in ("h2-draft", "h3-draft"):
+        rel = f"vaults/work/histories/drafts/{draft_id}.md"
+        assert is_draft_history_path(rel)
+        save(
+            home,
+            rel,
+            {
+                "id": draft_id,
+                "type": "history",
+                "title": "草稿快照 EEG",
+                "project": "alpha",
+                "snapshot_date": "2026-12-16",
+                "status": "draft",
+                "previous_snapshot_id": "h1",
+                "source_sessions": [],
+                "decisions": [],
+                "open_tasks": [],
+                "open_questions": ["确认接口命名"],
+            },
+        )
+    assert index(work)["assets"] == 3
+    assert digest(h1.read_bytes()) == h1_hash
+    assert ids(work, "EEG") == {"h2-draft", "h3-draft"}
+
+    # Cross-project previous_snapshot_id must fail and roll back
+    save(
+        home,
+        "vaults/work/histories/drafts/bad.md",
+        {
+            "id": "h-bad",
+            "type": "history",
+            "title": "错误项目草稿",
+            "project": "beta",
+            "snapshot_date": "2026-12-16",
+            "status": "draft",
+            "previous_snapshot_id": "h1",
+            "source_sessions": [],
+            "decisions": [],
+            "open_tasks": [],
+        },
+    )
+    with pytest.raises(WorkbenchError, match="previous_snapshot_id"):
+        index(work)
+
+    # Cross-vault previous_snapshot_id must fail
+    save(
+        home,
+        "vaults/personal/histories/drafts/cross.md",
+        {
+            "id": "p-cross",
+            "type": "history",
+            "title": "跨区草稿",
+            "project": "alpha",
+            "snapshot_date": "2026-12-16",
+            "status": "draft",
+            "previous_snapshot_id": "h1",
+            "source_sessions": [],
+            "decisions": [],
+            "open_tasks": [],
+        },
+    )
+    with pytest.raises(WorkbenchError, match="previous_snapshot_id"):
+        index(personal)
+
+
+def test_shared_skill_publication_and_fail_closed(home):
+    work = bind(home, "work")
+    personal = bind(home, "personal")
+
+    # 1. Valid private_retained copy + private original with publications mapping
+    shared_path = skill(home, "shared", "skill-sd", title="公开架构方法论 EEG")
+    shared_hash = digest(shared_path.read_bytes())
+    priv_course = home / "sources/personal/courses/secret-course.md"
+    priv_course.write_text("private course content", "utf8")
+    skill(
+        home,
+        "personal",
+        "skill-sd",
+        title="私有架构方法论 EEG",
+        refs=[
+            {
+                "source_scope": "personal",
+                "path": "sources/personal/courses/secret-course.md",
+                "content_hash": digest(priv_course.read_bytes()),
+            }
+        ],
+        extra={
+            "source_course": "secret-course-2026",
+            "publications": [
+                {
+                    "publication_id": str(
+                        uuid.uuid5(uuid.NAMESPACE_DNS, "shared:skill-sd")
+                    ),
+                    "version": "1.0.0",
+                    "shared_content_hash": shared_hash,
+                    "published_at": "2026-12-16",
+                }
+            ],
+        },
+    )
+    index(personal)
+    index(work)
+    hits = search(work, "EEG")
+    assert len(hits) == 1
+    assert hits[0]["vault"] == "shared"
+    assert "secret-course" not in json.dumps(hits, ensure_ascii=False)
+
+    # 2. Valid shared_source copy referencing sources/shared/courses/
+    shared_course = home / "sources/shared/courses/open.md"
+    shared_course.write_text("public course", "utf8")
+    save(
+        home,
+        "vaults/shared/skills/open-skill.md",
+        {
+            "id": "open-skill",
+            "type": "skill",
+            "title": "公开课方法 EEG",
+            "version": "1.0.0",
+            "status": "verified",
+            "source_course": "open-course",
+            "provenance": "shared_source",
+            "source_refs": [
+                {
+                    "source_scope": "shared",
+                    "path": "sources/shared/courses/open.md",
+                    "content_hash": digest(shared_course.read_bytes()),
+                }
+            ],
+        },
+        "\n".join("## " + h + "\n内容" for h in HEADINGS),
+    )
+    index(work)
+    assert ids(work) == {"skill-sd", "open-skill"}
+
+    # 3. Missing provenance in vaults/shared/skills/ fails closed and rolls back
+    bad_shared = save(
+        home,
+        "vaults/shared/skills/unmarked.md",
+        {
+            "id": "unmarked",
+            "type": "skill",
+            "title": "缺发布字段",
+            "version": "1.0.0",
+            "status": "verified",
+            "source_course": "leaked",
+            "source_refs": [],
+        },
+        "\n".join("## " + h + "\n内容" for h in HEADINGS),
+    )
+    with pytest.raises(WorkbenchError, match="provenance"):
+        index(work)
+    assert ids(work) == {"skill-sd", "open-skill"}
+    bad_shared.unlink()
+
+    # 4. Private skill declaring shared provenance fails closed
+    bad_priv = save(
+        home,
+        "vaults/work/skills/bad-priv.md",
+        {
+            "id": "bad-priv",
+            "type": "skill",
+            "title": "误标共享",
+            "version": "1.0.0",
+            "status": "verified",
+            "provenance": "private_retained",
+            "publication_id": "e8df9c41-3b90-416c-9bb1-2dffaca2533a",
+            "source_refs": [],
+        },
+        "\n".join("## " + h + "\n内容" for h in HEADINGS),
+    )
+    with pytest.raises(WorkbenchError, match="Private skill"):
+        index(work)
+    bad_priv.unlink()
+
+
+def test_unsupported_v1_index_version_rejected(home):
+    db_path = home / "index/context.db"
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("PRAGMA user_version=1")
+    with pytest.raises(WorkbenchError, match="expected 2"):
+        index(bind(home, "work"))
 
 
 def test_source_ref_and_scope_revocation(home):

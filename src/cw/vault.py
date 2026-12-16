@@ -2,8 +2,15 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from .exceptions import VaultAccessError
-from .models import FOLDERS, HistoryAsset, Reusable
+from .exceptions import VaultAccessError, WorkbenchError
+from .models import FOLDERS, HistoryAsset, Reusable, SkillAsset
+
+_ID_RE = re.compile(r"^[\w.-]+$")
+
+
+def is_draft_history_path(relative: str) -> bool:
+    parts = relative.split("/")
+    return len(parts) == 5 and parts[2] == "histories" and parts[3] == "drafts"
 
 
 def checked_path(home: Path, relative: str) -> Path:
@@ -46,19 +53,58 @@ class Binding:
 
     def asset_path(self, owner: str, relative: str) -> Path:
         parts = relative.split("/")
-        if (
-            len(parts) != 4
-            or parts[:2] != ["vaults", owner]
-            or parts[2] not in FOLDERS
-            or (
-                owner != self.vault
-                and not (
-                    self.shared_skills and owner == "shared" and parts[2] == "skills"
-                )
+        valid_layout = (
+            len(parts) == 4 and parts[:2] == ["vaults", owner] and parts[2] in FOLDERS
+        ) or (
+            len(parts) == 5
+            and owner == self.vault
+            and parts[:4] == ["vaults", owner, "histories", "drafts"]
+        )
+        if not valid_layout or (
+            owner != self.vault
+            and not (
+                self.shared_skills
+                and owner == "shared"
+                and len(parts) == 4
+                and parts[2] == "skills"
             )
         ):
             raise VaultAccessError("Asset outside bound Vault")
         return checked_path(self.home, relative)
+
+    def parse_asset_ref(
+        self, ref: str, *, allow_shared: bool = False
+    ) -> tuple[str, str]:
+        if ":" in ref:
+            prefix, asset_id = ref.split(":", 1)
+            if (
+                prefix != "shared"
+                or not allow_shared
+                or not self.shared_skills
+                or not _ID_RE.fullmatch(asset_id)
+            ):
+                raise VaultAccessError("Asset reference outside bound Vault")
+            return "shared", asset_id
+        if not _ID_RE.fullmatch(ref):
+            raise VaultAccessError("Invalid asset reference")
+        return self.vault, ref
+
+    def validate_asset_policy(self, owner: str, asset: Reusable) -> None:
+        if owner == "shared":
+            if not isinstance(asset, SkillAsset):
+                raise VaultAccessError("Only skills are allowed in shared vault")
+            if asset.status != "verified":
+                raise WorkbenchError(
+                    f"Shared skill '{asset.id}' must have status 'verified'"
+                )
+            if asset.provenance is None:
+                raise WorkbenchError(
+                    f"Shared skill '{asset.id}' requires provenance and publication metadata"
+                )
+        elif isinstance(asset, SkillAsset) and asset.provenance is not None:
+            raise WorkbenchError(
+                f"Private skill '{asset.id}' must not declare shared provenance"
+            )
 
     def validate_refs(self, owner: str, asset: Reusable) -> set[str]:
         refs = getattr(asset, "source_refs", [])

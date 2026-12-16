@@ -1,6 +1,6 @@
 # Context Workbench MVP 项目架构
 
-本文按 [V1.1 工程规范](spec-v1.1.txt) 和 [V1.2 修订建议](spec-v1.2-proposal.md) 描述目标架构。涉及草稿、资产标识、共享发布、缓存隔离和预算的细节仍待评审。
+本文按 [V1.1 工程规范](spec-v1.1.txt) 和已采纳的 [V1.2 工程修订](spec-v1.2-proposal.md) 描述目标架构。
 
 ## 1. 系统边界
 

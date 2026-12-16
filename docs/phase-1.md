@@ -7,15 +7,15 @@
 | 目录（相对业务 Vault） | 格式 | 可用状态 |
 | --- | --- | --- |
 | backgrounds/ | Markdown | draft、active、archived |
-| histories/ | Markdown | active、archived |
+| histories/、histories/drafts/ | Markdown | draft、active、archived |
 | skills/ | Markdown | draft、verified、deprecated |
 | recipes/ | YAML | draft、active、archived |
 
-每项资产一个文件，直接放在上述目录。Markdown 使用 YAML Frontmatter，Recipe 使用独立 YAML。字段见 [V1.1 第 2 节](spec-v1.1.txt)。示例中省略的哈希需要换成完整 SHA-256，来源路径使用正斜杠，不能写入 vault 字段。按 V1.1，资产 ID 在整个工作区唯一。冲突时事务回滚。History 草稿格式仍待 Phase 2 前评审。
+每项资产一个文件。常规资产直接放在上述目录，History 草稿放在 `histories/drafts/`。Markdown 使用 YAML Frontmatter，Recipe 使用独立 YAML。字段见 [V1.1 第 2 节](spec-v1.1.txt) 与 [V1.2 工程修订](spec-v1.2-proposal.md)。示例中省略的哈希需要换成完整 SHA-256，来源路径使用正斜杠，不能写入 vault 字段。按 V1.2，资产按 `(vault, id)` 联合唯一：不同 Vault 允许同名 ID，同一 Vault 内重复 ID 会报告两个冲突文件并回滚事务。Recipe 中的裸 ID 仅解析当前 Vault，共享 Skill 必须显式写为 `shared:<id>`。
 
 - personal 和 work 分别只能读取自身及获准的 shared 资料。配置中的 allowed_source_scopes 可以缩小范围。禁用共享 Skill 时将 shared_asset_types 改成空列表。
-- 共享发布由用户审核内容后，将 verified 的单文件 Skill 显式放到 vaults/shared/skills/。此处仅接受共享来源引用，禁止直接复制带私有路径的 Skill。手工发布时还要核查正文、标签、课程名。未实现自动脱敏。
-- 当前检索用于管理资产，本库会显示草稿和历史状态。共享区仅显示 verified Skill。正式编译时的状态筛选留给 Phase 3。
+- 共享发布由用户审核内容后，将 verified 的单文件 Skill 副本显式放到 `vaults/shared/skills/`，并声明 `provenance`（`private_retained` 须带 `publication_id` 且省略 `source_course`；`shared_source` 须带 `source_course` 与 `shared` Scope 的 `source_refs`）。`vaults/shared/skills/` 中出现未发布、非 verified、缺发布字段或夹带私有引用的文件会按 fail-closed 策略中止并回滚索引。手工发布时还要核查正文、标签、示例。未实现自动脱敏。
+- 当前检索用于管理资产，本库会显示草稿和历史状态（含 `histories/drafts/`）。共享区仅显示通过发布校验的 verified Skill。正式编译时的状态筛选留给 Phase 3。
 
 ## 刷新与查询
 

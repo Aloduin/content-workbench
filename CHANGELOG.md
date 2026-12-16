@@ -4,12 +4,14 @@
 
 ## 未发布
 
-### Phase 1 · 本地资产管理
+### Phase 1 · 本地资产管理（已对齐 V1.2）
 
 - 新增 `cw init`、`cw index` 和 `cw search`，支持四类资产、中文关键词检索、文档指纹和 Token 估算。
+- 采纳 V1.2 工程修订：`assets_meta` 升级为 `(vault, id)` 联合主键（索引结构版本 `2`），Recipe 与引用解析采用裸 ID（仅当前 Vault）和 `shared:<id>` 显式前缀。
+- `HistoryAsset` 支持 `draft` 状态、`histories/drafts/` 目录、`previous_snapshot_id` 与 `open_questions`；`BackgroundAsset` 支持 `promoted_from_cache_key`；`SkillAsset` 支持 `publications`、`publication_id` 与 `provenance`，共享区非法文件采用 fail-closed 中止索引。
 - personal 和 work 分区检索，支持显式共享的 verified Skill。索引更新失败时回滚。
 - 新增 Windows 与 Ubuntu 的 Python 3.11、3.13 验证矩阵。
 
 ### 兼容性与恢复
 
-首次建立索引，结构版本为 1，资产 ID 按 V1.1 全局唯一。无旧版数据迁移。索引损坏时先备份工作区，将 index/context.db 移出索引目录，再对两个业务 Vault 分别运行 `cw index --vault <vault> --rebuild`。保留原始资料和资产文件。
+索引结构版本已从 `1` 升至 `2`（`assets_meta` 改为 `(vault, id)` 联合主键）。若存在旧版 `user_version=1` 的索引文件，请先备份工作区，将 `index/context.db` 移出索引目录，再对两个业务 Vault 分别运行 `cw index --vault <vault> --rebuild`。既有 Recipe 引用共享 Skill 时须补充 `shared:` 前缀；`vaults/shared/skills/` 中的共享副本须补齐 `provenance` 及对应发布字段。保留原始资料和资产文件。
