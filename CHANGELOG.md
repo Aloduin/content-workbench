@@ -4,6 +4,13 @@
 
 ## 未发布
 
+### Phase 3 · 文档解析、L2 按需读取与 L1 + L2 编译器
+
+- 新增 `pymupdf`、`python-docx` 依赖（V1.1 第 0.2 节）及统一估算模块（`src/cw/tokenizer.py`），SQLite 新增 `l2_manifest_cache` 缓存表（向后兼容 `user_version=2`）。
+- 新增四种文档解析器与按需读取模块（`src/cw/manifest.py`）：支持 Markdown、TXT、PDF（书签 / 启发式 / 仅页码 / 扫描件识别）和 DOCX（Heading 样式 / 段落 / 表格），`read_doc` 仅接受已索引 `doc_id` 且禁止多定位冲突与越界回退全文。
+- 新增安全 XML 渲染器（`src/cw/renderer.py`）与 L1 + L2 编译器（`src/cw/compiler.py`），完整实现状态过滤、同项目多 active History 冲突检测、V1.2 Token 预算与整包二次核算、不可变包落盘与 Debugger 诊断。
+- CLI 新增 `cw compose`（含安全 `--export` 与 `--force`）和 `cw read-doc` 命令。
+
 ### Phase 2 · 蒸馏、隐私策略与 Skill Testing
 
 - 新增 `openai` SDK 依赖及统一 LLM 适配层（`src/cw/llm.py`），支持版本化 Prompt 模板、不可信材料 XML 转义隔离、按 Vault 生效的远程 LLM 隐私策略及交互确认，禁止本地失败静默回退云端。

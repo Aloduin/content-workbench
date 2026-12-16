@@ -35,6 +35,20 @@ CREATE TABLE IF NOT EXISTS documents (
  doc_id TEXT PRIMARY KEY, source_scope TEXT NOT NULL, rel_path TEXT NOT NULL UNIQUE,
  content_hash TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS l2_manifest_cache (
+ doc_id TEXT PRIMARY KEY,
+ source_scope TEXT NOT NULL CHECK (source_scope IN ('personal', 'work', 'shared')),
+ rel_path TEXT NOT NULL UNIQUE,
+ content_hash TEXT NOT NULL,
+ parser_id TEXT NOT NULL,
+ parser_version TEXT NOT NULL,
+ short_summary TEXT NOT NULL,
+ toc_json TEXT NOT NULL,
+ token_estimate INTEGER NOT NULL,
+ tokenizer_id TEXT NOT NULL,
+ toc_confidence TEXT NOT NULL,
+ updated_at TEXT NOT NULL
+);
 PRAGMA user_version=2;
 """
 
