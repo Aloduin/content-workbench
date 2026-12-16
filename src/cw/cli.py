@@ -7,7 +7,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from . import distiller, indexer, skill_eval
+from . import compiler, distiller, indexer, manifest, skill_eval
 from .config import bind, initialize, workspace
 from .exceptions import WorkbenchError
 from .llm import RemoteDisclosure
@@ -302,3 +302,137 @@ def skill_test(
     console.print(
         "Human review: pending (LLM Judge alone cannot publish a Skill to verified)."
     )
+
+
+@app.command()
+def compose(
+    task: Annotated[str, typer.Option("--task", help="Current task description")],
+    home: Home = None,
+    vault: Vault = None,
+    recipe: Annotated[str | None, typer.Option("--recipe")] = None,
+    target: Annotated[
+        str | None, typer.Option("--target", help="mcp_agent or web_chat")
+    ] = None,
+    l3_mode: Annotated[
+        str | None, typer.Option("--l3-mode", help="off, auto or force")
+    ] = None,
+    add_l1: Annotated[list[str] | None, typer.Option("--add-l1")] = None,
+    add_l2: Annotated[list[str] | None, typer.Option("--add-l2")] = None,
+    token_budget: Annotated[int | None, typer.Option("--token-budget")] = None,
+    export: Annotated[Path | None, typer.Option("--export")] = None,
+    force: Annotated[
+        bool, typer.Option("--force", help="Allow overwriting an existing export file.")
+    ] = False,
+    as_json: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Compile a Context Package (L1 + L2) with budget accounting and Debugger."""
+    if target is not None and target not in ("mcp_agent", "web_chat"):
+        raise typer.BadParameter("Expected mcp_agent or web_chat")
+    if l3_mode is not None and l3_mode not in ("off", "auto", "force"):
+        raise typer.BadParameter("Expected off, auto or force")
+    try:
+        binding = bind(workspace(home), vault)
+        req = compiler.CompileRequest(
+            task_prompt=task,
+            recipe_id=recipe,
+            target_mode=target,  # type: ignore[arg-type]
+            add_l1_ids=list(add_l1 or []),
+            add_l2_doc_ids=list(add_l2 or []),
+            l3_mode=l3_mode,  # type: ignore[arg-type]
+            token_budget=token_budget,
+        )
+        result = compiler.compile_context(binding, req)
+        export_info: dict[str, object] | None = None
+        if export is not None:
+            export_info = compiler.export_rendered_context(
+                binding, export, result.rendered_context, force=force
+            )
+            if export_info["overwritten"]:
+                prev = export_info["previous_file"]
+                typer.echo(
+                    f"Overwrote existing file: {prev}",
+                    err=True,
+                )
+    except (WorkbenchError, OSError, sqlite3.Error) as exc:
+        fail(exc)
+
+    if as_json:
+        payload = result.model_dump(mode="json")
+        if export_info is not None:
+            payload["export"] = export_info
+        typer.echo(json.dumps(payload, ensure_ascii=False))
+        return
+
+    console = Console(markup=False, highlight=False)
+    dbg = result.debugger
+    console.print(
+        f"Package: {result.package_id} | Saved: {result.saved_path} | "
+        f"Tokens (est. {dbg.tokenizer_id}): {dbg.total_tokens}/{dbg.budget_total} "
+        f"({dbg.budget_used_ratio:.1%})"
+    )
+    table = Table("Layer", "Vault", "ID", "Status", "Tokens", "Reason")
+    for item in dbg.included:
+        table.add_row(
+            item.layer,
+            item.vault or "-",
+            item.id,
+            "INCLUDED",
+            str(item.token_count) if item.token_count is not None else "-",
+            item.reason,
+        )
+    for item in dbg.excluded:
+        table.add_row(
+            item.layer,
+            item.vault or "-",
+            item.id,
+            "EXCLUDED",
+            str(item.token_count) if item.token_count is not None else "-",
+            item.reason,
+        )
+    console.print(table)
+    for warning in dbg.warnings:
+        console.print(f"WARNING: {warning}")
+    if export_info is not None:
+        console.print(f"Exported: {export_info['exported_path']}")
+
+
+@app.command("read-doc")
+def read_doc_cmd(
+    doc_id: Annotated[str, typer.Argument(help="Indexed document ID")],
+    home: Home = None,
+    vault: Vault = None,
+    heading: Annotated[str | None, typer.Option("--heading")] = None,
+    start_line: Annotated[int | None, typer.Option("--start-line")] = None,
+    end_line: Annotated[int | None, typer.Option("--end-line")] = None,
+    start_page: Annotated[int | None, typer.Option("--start-page")] = None,
+    end_page: Annotated[int | None, typer.Option("--end-page")] = None,
+    start_paragraph: Annotated[int | None, typer.Option("--start-paragraph")] = None,
+    end_paragraph: Annotated[int | None, typer.Option("--end-paragraph")] = None,
+    as_json: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Read an authorized, localized excerpt from an indexed document."""
+    try:
+        binding = bind(workspace(home), vault)
+        res = manifest.read_doc(
+            binding,
+            doc_id,
+            heading=heading,
+            start_line=start_line,
+            end_line=end_line,
+            start_page=start_page,
+            end_page=end_page,
+            start_paragraph=start_paragraph,
+            end_paragraph=end_paragraph,
+        )
+    except (WorkbenchError, OSError, sqlite3.Error) as exc:
+        fail(exc)
+    if as_json:
+        typer.echo(json.dumps(res.model_dump(mode="json"), ensure_ascii=False))
+        return
+    typer.echo(
+        f"[{res.trust_level}] {res.doc_id} ({res.relative_path}) "
+        f"locator={res.locator} hash={res.content_hash}"
+    )
+    typer.echo(res.notice)
+    typer.echo("---")
+    typer.echo(res.content)

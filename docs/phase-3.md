@@ -1,0 +1,48 @@
+# Phase 3 L1 + L2 编译器、文档解析与按需读取
+
+Phase 3 在 Phase 1–2 基线上新增了统一 Token 估算器、四种原始文档解析器、L2 Manifest 缓存与 `read_doc` 按需读取、安全 XML 渲染器，以及完整的 L1 + L2 Context Compiler（`cw compose` 与 `cw read-doc`）。
+
+## 1. 四种文档解析与 L2 Manifest 缓存
+
+`cw index --vault <vault>` 在索引授权文档的同时构建并缓存 `l2_manifest_cache`；读取或编译前均复核 `source_scope`、真实路径、当前文件 `content_hash` 与 `parser_version`，任一不匹配自动重解析。
+
+| 格式 | 解析器 | 定位方式 | 特殊规则 |
+| --- | --- | --- | --- |
+| Markdown (`.md`) | `markdown` | `heading`、`start_line`/`end_line` | 忽略代码围栏内的 `#` |
+| TXT (`.txt`) | `txt` | `start_line`/`end_line` | 纯行区间定位 |
+| PDF (`.pdf`) | `pdf`（PyMuPDF） | `start_page`/`end_page`、有效 TOC 时的 `heading` | 优先书签（`embedded`），否则启发式（`heuristic`）或仅页码（`page_only`）；扫描 PDF 标记 `unsupported_scanned_pdf` 并提示需 OCR |
+| DOCX (`.docx`) | `docx`（python-docx） | `heading`、`start_paragraph`/`end_paragraph` | 保留 Heading 样式、段落序号与表格 `[Table N]` 文本 |
+
+## 2. 按需读取（`cw read-doc`）
+
+仅接受已索引的 `doc_id`（拒绝任意文件路径），每次调用仅允许一种定位方式；越界、冲突或超大范围直接报错，绝不静默回退全文。
+
+```powershell
+# 按章节读取 Markdown / DOCX / 带目录 PDF
+uv run cw read-doc <doc_id> --vault work --heading "系统架构" --json
+
+# 按行 / 页 / 段落读取
+uv run cw read-doc <doc_id> --vault work --start-line 1 --end-line 40
+uv run cw read-doc <doc_id> --vault work --start-page 1 --end-page 2
+uv run cw read-doc <doc_id> --vault work --start-paragraph 1 --end-paragraph 5
+```
+
+## 3. L1 + L2 编译（`cw compose`）
+
+```powershell
+# 使用 Recipe 编译 MCP Agent 的 L1 + L2 上下文包
+uv run cw compose --vault work --recipe recipe-tech-solution --task "评审单卡推理方案"
+
+# 导出正文到文件（默认拒绝覆盖；--force 可覆盖并显示原文件信息，始终禁止覆盖 sources/）
+uv run cw compose --vault work --recipe recipe-tech-solution --task "评审单卡推理方案" --export ./out/context.xml
+
+# web_chat + l3_mode=off：仅编译 L1，并在 Debugger 中明确警告原始资料未提供
+uv run cw compose --vault work --recipe recipe-tech-solution --task "评审方案" --target web_chat --l3-mode off --json
+```
+
+### 核心不变量
+
+- **状态与冲突拦截**：仅加载 `active` Background、`active` 且不在 `histories/drafts/` 的 History、`verified` Skill 和 `active` Recipe；`add_l1_ids` 不可绕过状态规则；同项目存在多个 `active` History 时直接报冲突停止。
+- **结构化历史渲染**：`<history_decisions>` 仅渲染 `active` 决策、`open`/`in_progress`/`blocked` 任务和 `open_questions`，`superseded` 决策与 `done` 任务写入 `debugger.excluded`。
+- **V1.2 Token 预算**：总预算 `total` 包含固定开销 `F = sum(max(reserve, actual))`，各层上限独立生效；必需项超限抛 `TokenBudgetError`；可选项按 `high` 优先、同级先 L1 后 L2、再按声明顺序整项装载（不截断资产）；最终整包渲染后再次估算，超限时逆序弹出可选项。
+- **固定渲染顺序与安全转义**：所有动态内容经统一 XML 转义，`<security_notice type="package_level_trust_notice">` 位于首位，`<methodology_skills priority="strict_follow">` 始终位于正文最后。编译产物不可变保存于 `packages/<vault>/<package_id>.md`。

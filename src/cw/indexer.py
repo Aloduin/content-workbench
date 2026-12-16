@@ -11,7 +11,6 @@ from datetime import UTC, datetime
 from functools import cache
 from pathlib import Path
 
-import tiktoken
 import yaml
 from pydantic import ValidationError
 
@@ -25,9 +24,10 @@ from .models import (
     Reusable,
     load_asset,
 )
+from .tokenizer import DEFAULT_TOKENIZER_ID, estimate_tokens
 from .vault import Binding, checked_path
 
-TOKENIZER = "cl100k_base"
+TOKENIZER = DEFAULT_TOKENIZER_ID
 VISIBLE = """
 (a.vault=:vault OR (:shared AND a.vault='shared' AND a.type='skill' AND a.status='verified'))
 AND NOT EXISTS (
@@ -67,13 +67,7 @@ def words(text: str) -> list[str]:
 
 
 def estimate(text: str) -> int:
-    try:
-        encoding = tiktoken.get_encoding(TOKENIZER)
-    except Exception as exc:
-        raise WorkbenchError(
-            "Cannot load cl100k_base. Check network or TIKTOKEN_CACHE_DIR."
-        ) from exc
-    return len(encoding.encode_ordinary(text))
+    return estimate_tokens(text, TOKENIZER)
 
 
 def sources(
@@ -235,12 +229,28 @@ def index(binding: Binding, rebuild: bool = False, *, list_docs: bool = False) -
     counts = {"assets": 0, "documents": 0, "updated": 0}
     with database(binding.home) as db:
         db.execute("BEGIN IMMEDIATE")
+        from .manifest import get_or_build_manifest
+
         for scope in sorted(binding.scopes):
             root = checked_path(binding.home, f"sources/{scope}")
             db.execute("DELETE FROM documents WHERE source_scope=?", (scope,))
+            if rebuild:
+                db.execute(
+                    "DELETE FROM l2_manifest_cache WHERE source_scope=?", (scope,)
+                )
+            doc_ids: list[str] = []
             for row in sources(binding, scope, root):
                 db.execute("INSERT INTO documents VALUES (?,?,?,?)", row)
+                doc_ids.append(row[0])
                 counts["documents"] += 1
+            db.execute(
+                """DELETE FROM l2_manifest_cache
+                WHERE source_scope=?
+                  AND doc_id NOT IN (SELECT doc_id FROM documents WHERE source_scope=?)""",
+                (scope, scope),
+            )
+            for doc_id in doc_ids:
+                get_or_build_manifest(db, binding, doc_id)
         recipes = []
         histories = []
         pending = []
