@@ -1,0 +1,4 @@
+* text=auto eol=lf
+/docs/spec-v1.1.txt -text -diff
+*.bat text eol=crlf
+*.cmd text eol=crlf

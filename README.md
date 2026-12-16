@@ -1,0 +1,56 @@
+# Context Workbench
+
+Context Workbench 将项目背景、决策历史和经审核的方法论，按任务配方编译成可追溯的上下文包。同一套资料可以交给支持 MCP 的 Agent 按需读取，也可以整理成带引用的摘要供网页版 AI 使用。
+
+**Phase 1 · 本地资产管理** 已实现 `cw init`、`cw index` 和 `cw search`。蒸馏、上下文编译、文档解析与 MCP 按后续阶段开发。
+
+## 快速开始
+
+准备 Python 3.11+ 和 uv。在仓库根目录用 PowerShell 运行以下命令。数据目录独立于代码仓库，`--home` 优先于 `CW_HOME`，未设置时使用 `~/.context-workbench`。
+
+```powershell
+uv sync --locked --group dev
+$env:CW_HOME = Join-Path $HOME ".context-workbench"
+uv run cw init
+```
+
+在 `$CW_HOME/vaults/work/backgrounds/demo.md` 新建以下 UTF-8 文件。若文件已存在，请换用其他文件名和 ID。
+
+```markdown
+---
+id: bg-demo
+type: background
+title: 离线检索示例
+project: demo
+scope: overview
+status: active
+updated_at: "2026-12-16"
+source_refs: []
+tags: [示例]
+---
+项目需要按关键词检索中文技术文档。
+```
+
+```powershell
+uv run cw index --vault work --list-docs
+uv run cw search "技术文档" --vault work --type background --json
+uv run cw search "技术文档" --vault personal
+```
+
+首次索引资产时，tiktoken 可能联网下载公共 `cl100k_base` 词表，资料内容在本地处理。离线环境请先在联网环境用相同版本的 tiktoken 准备缓存并设置 `TIKTOKEN_CACHE_DIR`。示例在 work 命中 bg-demo，personal 无法读取它。详见 [Phase 1 使用与验证](docs/phase-1.md)。
+
+## 文档导航
+
+| 文档 | 用途 |
+| --- | --- |
+| [多 Agent 开发规范](AGENTS.md) | 任务分工、文件归属、代码规范、Git、版本管理、CI 和交接要求 |
+| [变更日志](CHANGELOG.md) | 未发布改动、兼容性与恢复方式 |
+| [MVP 项目架构](docs/architecture.md) | 从一次编译理解模块职责、数据流、权限边界和分阶段交付 |
+| [V1.2 工程修订建议](docs/spec-v1.2-proposal.md) | 解决五处规范歧义，包含字段、约束、算法和验收案例 |
+| [V1.1 工程规范原文](docs/spec-v1.1.txt) | 查阅完整资产格式、命令、MCP 接口和验收要求 |
+
+V1.1 仍为已确定的实施基线。V1.2 是待评审的增量修订，架构文档按该方案展开。若采纳，修订仅替换明确列出的条款，其余沿用 V1.1。原文保留不变，便于核对。
+
+## 验收目标
+
+选取一个真实项目和一门真实课程，审核蒸馏出的 Skill，再用相同任务分别测试 Codex MCP 和网页版 AI。两端各自比较普通提问与使用上下文包的结果，检查事实准确性、方法论遵循度、遗漏率、Token 效率和引用可追溯性。

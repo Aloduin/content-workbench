@@ -1,0 +1,45 @@
+import sqlite3
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
+from pathlib import Path
+
+from .exceptions import WorkbenchError
+from .vault import checked_path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS assets_meta (
+ id TEXT PRIMARY KEY, vault TEXT NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL,
+ project TEXT, status TEXT NOT NULL, priority TEXT DEFAULT 'normal',
+ rel_path TEXT NOT NULL UNIQUE, content_hash TEXT NOT NULL, token_estimate INTEGER NOT NULL,
+ tags_json TEXT NOT NULL, updated_at TEXT NOT NULL, tokenizer_id TEXT NOT NULL,
+ estimated INTEGER NOT NULL, scopes_json TEXT NOT NULL
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS assets_fts USING fts5(
+ id UNINDEXED, vault UNINDEXED, type UNINDEXED, title, tags, search_text,
+ tokenize='unicode61'
+);
+CREATE TABLE IF NOT EXISTS documents (
+ doc_id TEXT PRIMARY KEY, source_scope TEXT NOT NULL, rel_path TEXT NOT NULL UNIQUE,
+ content_hash TEXT NOT NULL
+);
+PRAGMA user_version=1;
+"""
+
+
+@contextmanager
+def database(home: Path) -> Iterator[sqlite3.Connection]:
+    path = checked_path(home, "index/context.db")
+    for ext in ("-journal", "-shm", "-wal"):
+        checked_path(home, "index/context.db" + ext)
+    with closing(sqlite3.connect(path, timeout=10)) as db:
+        db.row_factory = sqlite3.Row
+        if db.execute("PRAGMA user_version").fetchone()[0] not in (0, 1):
+            raise WorkbenchError("Unsupported index version")
+        try:
+            db.executescript(SCHEMA)
+        except sqlite3.OperationalError as exc:
+            if "fts5" in str(exc).lower():
+                raise WorkbenchError("SQLite FTS5 is required") from exc
+            raise
+        with db:
+            yield db
