@@ -1,5 +1,6 @@
 import json
 
+import fitz
 import pytest
 import yaml
 from typer.testing import CliRunner
@@ -187,12 +188,45 @@ def test_background_distillation_and_boundaries(home):
             work, "sources/personal/documents/secret.md", project="x", client=fake
         )
 
-    # Unsupported binary format rejected clearly in Phase 2
-    pdf = home / "sources/work/documents/spec.pdf"
-    pdf.write_bytes(b"%PDF-1.4")
-    with pytest.raises(WorkbenchError, match="Phase 3"):
+    # Real PDF is now supported via Phase 3/4 parser; scanned PDF rejected clearly
+    pdf_doc = fitz.open()
+    page = pdf_doc.new_page()
+    page.insert_text((72, 72), "Single GPU constraint from PDF.")
+    (home / "sources/work/documents/spec.pdf").write_bytes(pdf_doc.tobytes())
+    pdf_res = distiller.distill_background(
+        work,
+        "sources/work/documents/spec.pdf",
+        project="medical-ai",
+        asset_id="bg-pdf",
+        client=FakeLLMClient(
+            [
+                {
+                    "title": "PDF 背景",
+                    "scope": "constraints",
+                    "tags": ["pdf"],
+                    "key_facts": ["PDF 事实"],
+                    "constraints": ["单卡约束"],
+                    "outline": ["第 1 页"],
+                    "summary_markdown": "从 PDF 提取的摘要。",
+                }
+            ]
+        ),
+    )
+    assert pdf_res.status == "draft"
+
+    scanned_doc = fitz.open()
+    scanned_doc.new_page()
+    (home / "sources/work/documents/scanned.pdf").write_bytes(scanned_doc.tobytes())
+    with pytest.raises(WorkbenchError, match="unsupported_scanned_pdf"):
         distiller.distill_background(
-            work, "sources/work/documents/spec.pdf", project="x", client=fake
+            work, "sources/work/documents/scanned.pdf", project="x", client=fake
+        )
+
+    # Unsupported extension rejected
+    (home / "sources/work/documents/raw.bin").write_bytes(b"\x00\x01")
+    with pytest.raises(WorkbenchError, match="Unsupported format"):
+        distiller.distill_background(
+            work, "sources/work/documents/raw.bin", project="x", client=fake
         )
 
 

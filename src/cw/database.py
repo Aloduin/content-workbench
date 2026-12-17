@@ -49,6 +49,27 @@ CREATE TABLE IF NOT EXISTS l2_manifest_cache (
  toc_confidence TEXT NOT NULL,
  updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS l3_digest_cache (
+ vault TEXT NOT NULL CHECK (vault IN ('personal', 'work')),
+ cache_key TEXT NOT NULL,
+ doc_ids_json TEXT NOT NULL,
+ source_scopes_json TEXT NOT NULL,
+ sources_json TEXT NOT NULL,
+ task_focus_hash TEXT NOT NULL,
+ prompt_version TEXT NOT NULL,
+ prompt_content_hash TEXT NOT NULL,
+ provider TEXT NOT NULL,
+ model_id TEXT NOT NULL,
+ generation_params_hash TEXT NOT NULL,
+ output_schema_version TEXT NOT NULL,
+ compiler_version TEXT NOT NULL,
+ digest_markdown TEXT NOT NULL,
+ source_refs_json TEXT NOT NULL,
+ token_estimate INTEGER NOT NULL,
+ tokenizer_id TEXT NOT NULL,
+ created_at TEXT NOT NULL,
+ PRIMARY KEY (vault, cache_key)
+);
 PRAGMA user_version=2;
 """
 

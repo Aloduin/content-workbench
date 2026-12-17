@@ -4,6 +4,12 @@
 
 ## 未发布
 
+### Phase 4 · L3 动态摘要、隔离缓存、Promote 与剪贴板交付
+
+- 新增 `pyperclip>=1.9` 依赖（V1.1 第 0.2 节）及 `l3_digest_cache` 缓存表（`(vault, cache_key)` 联合主键，兼容 `user_version=2`），新增默认模板 `templates/l3_digest_v1.md`。
+- 新增 `src/cw/cache.py`，实现 V1.2 第 04 项规范化 JSON 指纹（含有效 `l3_budget_limit`）、任务定向 Map-Reduce 溯源摘要、预算优先级压缩、命中/Promote 前全量权限与定位复核、防存在性探测错误以及 `cw promote` 晋升为 `status: draft` 的 Background。
+- `src/cw/compiler.py` 与 `src/cw/cli.py` 接入 `web_chat + auto/force` 与 `mcp_agent + force` L3 路由、`cw compose --copy`（失败不覆盖已保存包）和 `cw promote`；`src/cw/distiller.py` 衔接 PDF/DOCX 文本提取。
+
 ### Phase 3 · 文档解析、L2 按需读取与 L1 + L2 编译器
 
 - 新增 `pymupdf`、`python-docx` 依赖（V1.1 第 0.2 节）及统一估算模块（`src/cw/tokenizer.py`），SQLite 新增 `l2_manifest_cache` 缓存表（向后兼容 `user_version=2`）。

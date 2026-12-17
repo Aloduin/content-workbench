@@ -13,10 +13,12 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
+from .cache import L3DigestResult, generate_or_load_l3_digest
 from .config import load_settings
 from .database import database
 from .exceptions import TokenBudgetError, VaultAccessError, WorkbenchError
 from .indexer import VISIBLE, digest, permissions
+from .llm import ConfirmCallback, LLMClient
 from .manifest import PARSER_VERSIONS, DocumentManifest, get_or_build_manifest
 from .models import (
     BackgroundAsset,
@@ -31,6 +33,7 @@ from .models import (
     load_asset,
 )
 from .renderer import (
+    escape_xml_text,
     render_background_item,
     render_context_package,
     render_current_task,
@@ -239,6 +242,8 @@ def _save_context_package(
     task_hash: str,
     selected_l1: list[_LoadedL1],
     selected_l2: list[_LoadedL2],
+    l3_result: L3DigestResult | None,
+    l3_manifests: list[DocumentManifest],
     debugger: DebuggerReport,
     rendered_context: str,
 ) -> str:
@@ -259,15 +264,18 @@ def _save_context_package(
                 entry["traceability"] = "仅可追溯到已发布副本"
         assets_meta.append(entry)
 
+    source_manifests = (
+        [item.manifest for item in selected_l2] if selected_l2 else l3_manifests
+    )
     sources_meta = [
         {
-            "doc_id": item.doc_id,
-            "source_scope": item.manifest.source_scope,
-            "content_hash": item.manifest.content_hash,
-            "parser_id": item.manifest.parser_id,
-            "parser_version": item.manifest.parser_version,
+            "doc_id": m.doc_id,
+            "source_scope": m.source_scope,
+            "content_hash": m.content_hash,
+            "parser_id": m.parser_id,
+            "parser_version": m.parser_version,
         }
-        for item in selected_l2
+        for m in source_manifests
     ]
     frontmatter: dict[str, object] = {
         "package_id": package_id,
@@ -281,8 +289,18 @@ def _save_context_package(
         "output_schema_version": OUTPUT_SCHEMA_VERSION,
         "assets": assets_meta,
         "sources": sources_meta,
-        "debugger": debugger.model_dump(mode="json"),
     }
+    if l3_result is not None:
+        frontmatter["llm"] = {
+            "provider": l3_result.provider,
+            "model_id": l3_result.model_id,
+            "prompt_version": l3_result.prompt_version,
+            "prompt_content_hash": l3_result.prompt_content_hash,
+            "generation_params_hash": l3_result.generation_params_hash,
+            "l3_cache_key": l3_result.cache_key,
+            "l3_cache_hit": l3_result.cache_hit,
+        }
+    frontmatter["debugger"] = debugger.model_dump(mode="json")
     header = yaml.safe_dump(frontmatter, allow_unicode=True, sort_keys=False)
     rel = f"packages/{binding.vault}/{package_id}.md"
     path = checked_path(binding.home, rel)
@@ -297,13 +315,17 @@ def compile_context(
     request: CompileRequest,
     *,
     save_package: bool = True,
+    client: LLMClient | None = None,
+    confirm: ConfirmCallback | None = None,
 ) -> CompileResult:
-    """Compile an L1 + L2 Context Package with strict Vault isolation and budget control."""
+    """Compile an L1 + L2/L3 Context Package with strict Vault isolation and budget control."""
     settings = load_settings(binding.home)
     tokenizer_id = DEFAULT_TOKENIZER_ID
     excluded: list[DebuggerItem] = []
     warnings: list[str] = []
     cache_info: dict[str, object] = {"l2_manifest_hits": {}, "l3_cache_hit": None}
+    l3_result: L3DigestResult | None = None
+    l3_manifests: list[DocumentManifest] = []
 
     with database(binding.home) as db:
         # Step 1: Load optional Recipe and determine effective target / route / budget.
@@ -405,12 +427,6 @@ def compile_context(
             else:
                 route = "L3"
 
-        if route == "L3" and doc_specs:
-            raise WorkbenchError(
-                "L3 dynamic digest is scheduled for Phase 4; "
-                "use --target mcp_agent or --l3-mode off in Phase 3."
-            )
-
         # Step 2: Load & status-filter L1 assets, and enforce History V1.2 Item 01 rules.
         eligible_l1: list[_LoadedL1] = []
         checked_history_projects: set[str] = set()
@@ -510,7 +526,7 @@ def compile_context(
                 )
             )
 
-        # Load & validate L2 manifests (always validate doc permissions even if route == NONE!)
+        # Load & validate L2/L3 document permissions and manifests
         eligible_l2: list[_LoadedL2] = []
         for doc_id, required, priority, idx in doc_specs:
             manifest = get_or_build_manifest(
@@ -533,6 +549,9 @@ def compile_context(
                     )
                 )
                 continue
+            if route == "L3":
+                l3_manifests.append(manifest)
+                continue
             rendered_doc = render_manifest_item(manifest)
             eligible_l2.append(
                 _LoadedL2(
@@ -546,76 +565,122 @@ def compile_context(
                 )
             )
 
-    # Step 3: Token Budget Allocation (V1.2 Item 05 exact deterministic rules)
-    actual_sec = estimate_tokens(render_security_notice(), tokenizer_id)
-    actual_task = estimate_tokens(
-        render_current_task(request.task_prompt, output_requirements), tokenizer_id
-    )
-    actual_xml = estimate_tokens(
-        render_empty_wrapper(include_l2=bool(eligible_l2), include_l3=False),
-        tokenizer_id,
-    )
-    fixed_sec = max(budget.reserve.security_notice, actual_sec)
-    fixed_task = max(budget.reserve.current_task, actual_task)
-    fixed_xml = max(budget.reserve.xml_overhead, actual_xml)
-    fixed_overhead = fixed_sec + fixed_task + fixed_xml
+        # Step 3: Token Budget Allocation (V1.2 Item 05 exact deterministic rules)
+        use_l2_block = route == "L2" and bool(eligible_l2)
+        use_l3_block = route == "L3" and bool(l3_manifests)
+        actual_sec = estimate_tokens(render_security_notice(), tokenizer_id)
+        actual_task = estimate_tokens(
+            render_current_task(request.task_prompt, output_requirements), tokenizer_id
+        )
+        actual_xml = estimate_tokens(
+            render_empty_wrapper(include_l2=use_l2_block, include_l3=use_l3_block),
+            tokenizer_id,
+        )
+        fixed_sec = max(budget.reserve.security_notice, actual_sec)
+        fixed_task = max(budget.reserve.current_task, actual_task)
+        fixed_xml = max(budget.reserve.xml_overhead, actual_xml)
+        fixed_overhead = fixed_sec + fixed_task + fixed_xml
 
-    if fixed_overhead > budget.total:
-        raise TokenBudgetError(
-            f"Fixed overhead ({fixed_overhead} tokens) exceeds total budget ({budget.total}).",
-            layer="FIXED",
-            required_tokens=fixed_overhead,
-            available_tokens=budget.total,
-            related_ids=["security_notice", "current_task", "xml_overhead"],
-        )
+        if fixed_overhead > budget.total:
+            raise TokenBudgetError(
+                f"Fixed overhead ({fixed_overhead} tokens) exceeds total budget ({budget.total}).",
+                layer="FIXED",
+                required_tokens=fixed_overhead,
+                available_tokens=budget.total,
+                related_ids=["security_notice", "current_task", "xml_overhead"],
+            )
 
-    available_content = budget.total - fixed_overhead
+        available_content = budget.total - fixed_overhead
 
-    # Phase A: Required L1
-    req_l1 = [item for item in eligible_l1 if item.required]
-    opt_l1 = [item for item in eligible_l1 if not item.required]
-    req_l1_tokens = sum(item.tokens for item in req_l1)
-    if req_l1_tokens > budget.l1_max:
-        raise TokenBudgetError(
-            f"Required L1 assets ({req_l1_tokens} tokens) exceed l1_max ({budget.l1_max}).",
-            layer="L1",
-            required_tokens=req_l1_tokens,
-            available_tokens=budget.l1_max,
-            related_ids=[f"{i.vault}:{i.asset_id}" for i in req_l1],
-        )
-    if req_l1_tokens > available_content:
-        raise TokenBudgetError(
-            f"Required L1 assets ({req_l1_tokens} tokens) exceed available budget "
-            f"({available_content} after fixed overhead {fixed_overhead}).",
-            layer="L1",
-            required_tokens=req_l1_tokens,
-            available_tokens=available_content,
-            related_ids=[f"{i.vault}:{i.asset_id}" for i in req_l1],
-        )
+        # Phase A: Required L1
+        req_l1 = [item for item in eligible_l1 if item.required]
+        opt_l1 = [item for item in eligible_l1 if not item.required]
+        req_l1_tokens = sum(item.tokens for item in req_l1)
+        if req_l1_tokens > budget.l1_max:
+            raise TokenBudgetError(
+                f"Required L1 assets ({req_l1_tokens} tokens) exceed l1_max ({budget.l1_max}).",
+                layer="L1",
+                required_tokens=req_l1_tokens,
+                available_tokens=budget.l1_max,
+                related_ids=[f"{i.vault}:{i.asset_id}" for i in req_l1],
+            )
+        if req_l1_tokens > available_content:
+            raise TokenBudgetError(
+                f"Required L1 assets ({req_l1_tokens} tokens) exceed available budget "
+                f"({available_content} after fixed overhead {fixed_overhead}).",
+                layer="L1",
+                required_tokens=req_l1_tokens,
+                available_tokens=available_content,
+                related_ids=[f"{i.vault}:{i.asset_id}" for i in req_l1],
+            )
 
-    # Phase B: Required L2 Manifest
-    req_l2 = [item for item in eligible_l2 if item.required]
-    opt_l2 = [item for item in eligible_l2 if not item.required]
-    req_l2_tokens = sum(item.tokens for item in req_l2)
-    l2_available = min(budget.l2_manifest_max, available_content - req_l1_tokens)
-    if req_l2_tokens > budget.l2_manifest_max:
-        raise TokenBudgetError(
-            f"Required L2 manifests ({req_l2_tokens} tokens) exceed l2_manifest_max "
-            f"({budget.l2_manifest_max}).",
-            layer="L2",
-            required_tokens=req_l2_tokens,
-            available_tokens=budget.l2_manifest_max,
-            related_ids=[i.doc_id for i in req_l2],
-        )
-    if req_l2_tokens > l2_available:
-        raise TokenBudgetError(
-            f"Required L2 manifests ({req_l2_tokens} tokens) exceed remaining budget "
-            f"({l2_available}).",
-            layer="L2",
-            required_tokens=req_l2_tokens,
-            available_tokens=l2_available,
-            related_ids=[i.doc_id for i in req_l2],
-        )
+        # Phase B: Required Reference Layer (L2 or L3) BEFORE optional L1
+        req_l2 = [item for item in eligible_l2 if item.required]
+        opt_l2 = [item for item in eligible_l2 if not item.required]
+        req_l2_tokens = sum(item.tokens for item in req_l2)
+        used_l3 = 0
+
+        if use_l2_block:
+            l2_available = min(
+                budget.l2_manifest_max, available_content - req_l1_tokens
+            )
+            if req_l2_tokens > budget.l2_manifest_max:
+                raise TokenBudgetError(
+                    f"Required L2 manifests ({req_l2_tokens} tokens) exceed l2_manifest_max "
+                    f"({budget.l2_manifest_max}).",
+                    layer="L2",
+                    required_tokens=req_l2_tokens,
+                    available_tokens=budget.l2_manifest_max,
+                    related_ids=[i.doc_id for i in req_l2],
+                )
+            if req_l2_tokens > l2_available:
+                raise TokenBudgetError(
+                    f"Required L2 manifests ({req_l2_tokens} tokens) exceed remaining budget "
+                    f"({l2_available}).",
+                    layer="L2",
+                    required_tokens=req_l2_tokens,
+                    available_tokens=l2_available,
+                    related_ids=[i.doc_id for i in req_l2],
+                )
+
+        if use_l3_block:
+            l3_available = min(budget.l3_digest_max, available_content - req_l1_tokens)
+            l3_prompt_ver = (
+                recipe.l3_policy.prompt_version
+                if recipe is not None
+                else "l3_digest_v1"
+            )
+            l3_provider = recipe.l3_policy.provider if recipe is not None else None
+            l3_model = recipe.l3_policy.model_id if recipe is not None else None
+            l3_result = generate_or_load_l3_digest(
+                db,
+                binding,
+                l3_manifests,
+                task_prompt=request.task_prompt,
+                output_requirements=output_requirements,
+                l3_budget_limit=l3_available,
+                prompt_version=l3_prompt_ver,
+                provider=l3_provider,
+                model_id=l3_model,
+                compiler_version=COMPILER_VERSION,
+                output_schema_version=OUTPUT_SCHEMA_VERSION,
+                tokenizer_id=tokenizer_id,
+                client=client,
+                confirm=confirm,
+            )
+            used_l3 = estimate_tokens(
+                escape_xml_text(l3_result.digest_markdown), tokenizer_id
+            )
+            if used_l3 > l3_available:
+                raise TokenBudgetError(
+                    f"L3 digest ({used_l3} tokens) exceeds remaining L3 budget ({l3_available}).",
+                    layer="L3",
+                    required_tokens=used_l3,
+                    available_tokens=l3_available,
+                    related_ids=[m.doc_id for m in l3_manifests],
+                )
+            cache_info["l3_cache_hit"] = l3_result.cache_hit
+            cache_info["l3_cache_key"] = l3_result.cache_key
 
     # Phase C: Optional items (high -> normal, L1 before L2 on tie, then declaration order)
     selected_l1: list[_LoadedL1] = list(req_l1)
@@ -640,7 +705,7 @@ def compile_context(
     optional_candidates.sort(key=lambda t: (t[0], t[1], t[2]))
 
     for _, _, _, layer_tag, candidate in optional_candidates:
-        remaining_total = available_content - used_l1 - used_l2
+        remaining_total = available_content - used_l1 - used_l2 - used_l3
         if layer_tag == "L1":
             assert isinstance(candidate, _LoadedL1)
             if (
@@ -712,7 +777,7 @@ def compile_context(
             background_blocks=bgs,
             history_blocks=hists,
             manifest_blocks=manifests,
-            digest_block=None,
+            digest_block=l3_result.digest_markdown if l3_result is not None else None,
             task_prompt=request.task_prompt,
             output_requirements=output_requirements,
             skill_blocks=skills,
@@ -766,7 +831,8 @@ def compile_context(
             required_tokens=final_tokens,
             available_tokens=budget.total,
             related_ids=[f"{i.vault}:{i.asset_id}" for i in selected_l1]
-            + [i.doc_id for i in selected_l2],
+            + [i.doc_id for i in selected_l2]
+            + [m.doc_id for m in l3_manifests],
         )
 
     # Assemble Debugger Report
@@ -826,6 +892,47 @@ def compile_context(
                 "toc_confidence": item.manifest.toc_confidence,
             }
         )
+    if l3_result is not None:
+        included_items.append(
+            DebuggerItem(
+                id=l3_result.cache_key,
+                vault=binding.vault,
+                title="L3 Task-Specific Digest",
+                layer="L3",
+                included=True,
+                reason="l3_cache_hit" if l3_result.cache_hit else "l3_generated",
+                token_count=used_l3,
+            )
+        )
+        for m in sorted(l3_manifests, key=lambda x: x.doc_id):
+            references.append(
+                {
+                    "doc_id": m.doc_id,
+                    "source_scope": m.source_scope,
+                    "relative_path": m.relative_path,
+                    "content_hash": m.content_hash,
+                    "parser_id": m.parser_id,
+                    "parser_version": m.parser_version,
+                    "toc_confidence": m.toc_confidence,
+                }
+            )
+
+    versions_info: dict[str, object] = {
+        "compiler_version": COMPILER_VERSION,
+        "output_schema_version": OUTPUT_SCHEMA_VERSION,
+        "parser_versions": dict(PARSER_VERSIONS),
+        "default_provider": settings.llm.default_provider,
+    }
+    if l3_result is not None:
+        versions_info.update(
+            {
+                "l3_provider": l3_result.provider,
+                "l3_model_id": l3_result.model_id,
+                "l3_prompt_version": l3_result.prompt_version,
+                "l3_prompt_content_hash": l3_result.prompt_content_hash,
+                "l3_generation_params_hash": l3_result.generation_params_hash,
+            }
+        )
 
     debugger = DebuggerReport(
         estimated=True,
@@ -845,7 +952,7 @@ def compile_context(
             "l1_max": budget.l1_max,
             "l2_tokens": used_l2,
             "l2_manifest_max": budget.l2_manifest_max,
-            "l3_tokens": 0,
+            "l3_tokens": used_l3,
             "l3_digest_max": budget.l3_digest_max,
             "final_tokens": final_tokens,
         },
@@ -853,12 +960,7 @@ def compile_context(
         excluded=excluded,
         references=references,
         cache=cache_info,
-        versions={
-            "compiler_version": COMPILER_VERSION,
-            "output_schema_version": OUTPUT_SCHEMA_VERSION,
-            "parser_versions": dict(PARSER_VERSIONS),
-            "default_provider": settings.llm.default_provider,
-        },
+        versions=versions_info,
         warnings=warnings,
     )
 
@@ -891,6 +993,8 @@ def compile_context(
             task_hash=task_hash,
             selected_l1=selected_l1,
             selected_l2=selected_l2,
+            l3_result=l3_result,
+            l3_manifests=l3_manifests,
             debugger=debugger,
             rendered_context=rendered_context,
         )
@@ -901,6 +1005,19 @@ def compile_context(
         debugger=debugger,
         saved_path=saved_path,
     )
+
+
+def copy_to_clipboard(text: str) -> tuple[bool, str | None]:
+    """Attempt to copy rendered context to system clipboard without hiding failures."""
+    try:
+        import pyperclip
+
+        pyperclip.copy(text)
+    except (ImportError, OSError, RuntimeError) as exc:
+        return False, f"{type(exc).__name__}: {exc}"
+    except Exception as exc:  # noqa: BLE001
+        return False, f"{type(exc).__name__}: {exc}"
+    return True, None
 
 
 def export_rendered_context(
