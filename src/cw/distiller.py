@@ -690,3 +690,89 @@ def distill_history(
         prompt_content_hash=prompt.content_hash,
         generation_params_hash=response.generation_params_hash,
     )
+
+
+class HistoryProposalResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    asset_id: str
+    vault: str
+    project: str
+    status: Literal["draft"]
+    saved_path: str
+    content_hash: str
+    previous_snapshot_id: str | None = None
+
+
+def propose_history_snapshot(
+    binding: Binding,
+    *,
+    project: str,
+    decisions: list[dict[str, object]],
+    open_tasks: list[dict[str, object]],
+    summary: str,
+    title: str | None = None,
+    previous_snapshot_id: str | None = None,
+    open_questions: list[str] | None = None,
+    tags: list[str] | None = None,
+) -> HistoryProposalResult:
+    """Create a new History draft in histories/drafts/ without ever modifying active snapshots."""
+    if not project.strip():
+        raise WorkbenchError("project must be non-empty.")
+    chosen_id = _make_id("hist", project, unique_suffix=True)
+    if previous_snapshot_id is not None:
+        if previous_snapshot_id == chosen_id:
+            raise WorkbenchError("previous_snapshot_id cannot reference self.")
+        _verify_previous_snapshot(binding, project, previous_snapshot_id)
+
+    today = date.today()
+    parsed_decisions: list[Decision] = []
+    for raw_dec in decisions:
+        item = dict(raw_dec)
+        item.setdefault("date", today.isoformat())
+        try:
+            parsed_decisions.append(Decision.model_validate(item))
+        except ValidationError as exc:
+            raise WorkbenchError(f"Invalid decision entry: {exc}") from exc
+
+    parsed_tasks: list[Task] = []
+    for raw_task in open_tasks:
+        item = dict(raw_task)
+        item.setdefault("updated_at", today.isoformat())
+        try:
+            parsed_tasks.append(Task.model_validate(item))
+        except ValidationError as exc:
+            raise WorkbenchError(f"Invalid open_task entry: {exc}") from exc
+
+    # Always force status='draft' and write exclusively into histories/drafts/.
+    asset = HistoryAsset(
+        id=chosen_id,
+        type="history",
+        title=(title or f"{project} 阶段快照草稿").strip(),
+        project=project.strip(),
+        snapshot_date=today,
+        status="draft",
+        previous_snapshot_id=previous_snapshot_id,
+        source_sessions=[],
+        decisions=parsed_decisions,
+        open_tasks=parsed_tasks,
+        open_questions=list(open_questions or []),
+        tags=list(tags or [project.strip()]),
+    )
+    # Fail-closed check on any source_refs attached to proposed tasks
+    binding.validate_refs(binding.vault, asset)
+
+    body = (summary.strip() + "\n") if summary.strip() else ""
+    rendered = dump_asset(asset, body)
+    rel_out = f"vaults/{binding.vault}/histories/drafts/{chosen_id}.md"
+    load_asset(Path(rel_out), rendered.encode("utf-8"))
+    _, out_hash = _write_exclusive(binding.home, rel_out, rendered)
+    return HistoryProposalResult(
+        asset_id=chosen_id,
+        vault=binding.vault,
+        project=asset.project,
+        status="draft",
+        saved_path=rel_out,
+        content_hash=out_hash,
+        previous_snapshot_id=previous_snapshot_id,
+    )

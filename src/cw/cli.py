@@ -7,7 +7,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from . import cache, compiler, distiller, indexer, manifest, skill_eval
+from . import cache, compiler, distiller, indexer, manifest, mcp_server, skill_eval
 from .config import bind, initialize, workspace
 from .exceptions import WorkbenchError
 from .llm import RemoteDisclosure
@@ -495,3 +495,16 @@ def read_doc_cmd(
     typer.echo(res.notice)
     typer.echo("---")
     typer.echo(res.content)
+
+
+@app.command("serve-mcp")
+def serve_mcp_cmd(
+    home: Home = None,
+    vault: Vault = None,
+) -> None:
+    """Start a FastMCP stdio server permanently bound to a single Vault."""
+    try:
+        binding = bind(workspace(home), vault)
+        mcp_server.serve_mcp(binding)
+    except (WorkbenchError, OSError, sqlite3.Error) as exc:
+        fail(exc)
