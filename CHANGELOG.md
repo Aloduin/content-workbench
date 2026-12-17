@@ -4,6 +4,12 @@
 
 ## 未发布
 
+### Phase 5 · FastMCP Server 与 MVP 闭环
+
+- 新增官方 `mcp` SDK（提供 `FastMCP`）依赖与 `src/cw/mcp_server.py`，实现启动时硬绑定单一业务 Vault 的 FastMCP stdio 服务（`cw serve-mcp --vault <vault>`）。
+- 暴露四个无 `vault` 参数的 MCP Tools：`compile_context`（固定 `mcp_agent`）、`read_doc`（仅已索引 `doc_id`、标注不可信数据）、`search_assets`（SQL 与磁盘双重隔离校验）和 `propose_history_snapshot`（独占写入 `histories/drafts/` 草稿，不修改已有 `active` 快照）。
+- 补充 MCP 双向 Vault 隔离、Tool Schema 契约检查及端到端 FastMCP 协议测试（`tests/test_mcp_tools.py`）和 [Phase 5 接入与验收指南](docs/phase-5.md)。
+
 ### Phase 4 · L3 动态摘要、隔离缓存、Promote 与剪贴板交付
 
 - 新增 `pyperclip>=1.9` 依赖（V1.1 第 0.2 节）及 `l3_digest_cache` 缓存表（`(vault, cache_key)` 联合主键，兼容 `user_version=2`），新增默认模板 `templates/l3_digest_v1.md`。
