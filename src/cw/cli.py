@@ -7,7 +7,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from . import compiler, distiller, indexer, manifest, skill_eval
+from . import cache, compiler, distiller, indexer, manifest, skill_eval
 from .config import bind, initialize, workspace
 from .exceptions import WorkbenchError
 from .llm import RemoteDisclosure
@@ -320,12 +320,16 @@ def compose(
     add_l2: Annotated[list[str] | None, typer.Option("--add-l2")] = None,
     token_budget: Annotated[int | None, typer.Option("--token-budget")] = None,
     export: Annotated[Path | None, typer.Option("--export")] = None,
+    copy: Annotated[
+        bool,
+        typer.Option("--copy", help="Copy rendered_context to system clipboard."),
+    ] = False,
     force: Annotated[
         bool, typer.Option("--force", help="Allow overwriting an existing export file.")
     ] = False,
     as_json: Annotated[bool, typer.Option("--json")] = False,
 ) -> None:
-    """Compile a Context Package (L1 + L2) with budget accounting and Debugger."""
+    """Compile a Context Package (L1 + L2/L3) with budget accounting and Debugger."""
     if target is not None and target not in ("mcp_agent", "web_chat"):
         raise typer.BadParameter("Expected mcp_agent or web_chat")
     if l3_mode is not None and l3_mode not in ("off", "auto", "force"):
@@ -341,7 +345,7 @@ def compose(
             l3_mode=l3_mode,  # type: ignore[arg-type]
             token_budget=token_budget,
         )
-        result = compiler.compile_context(binding, req)
+        result = compiler.compile_context(binding, req, confirm=confirm_remote)
         export_info: dict[str, object] | None = None
         if export is not None:
             export_info = compiler.export_rendered_context(
@@ -353,6 +357,15 @@ def compose(
                     f"Overwrote existing file: {prev}",
                     err=True,
                 )
+        clipboard_info: dict[str, object] | None = None
+        if copy:
+            ok, err = compiler.copy_to_clipboard(result.rendered_context)
+            clipboard_info = {"copied": ok, "error": err}
+            if not ok:
+                typer.echo(
+                    f"Clipboard copy failed ({err}). Context package remains saved at {result.saved_path}.",
+                    err=True,
+                )
     except (WorkbenchError, OSError, sqlite3.Error) as exc:
         fail(exc)
 
@@ -360,6 +373,8 @@ def compose(
         payload = result.model_dump(mode="json")
         if export_info is not None:
             payload["export"] = export_info
+        if clipboard_info is not None:
+            payload["clipboard"] = clipboard_info
         typer.echo(json.dumps(payload, ensure_ascii=False))
         return
 
@@ -394,6 +409,50 @@ def compose(
         console.print(f"WARNING: {warning}")
     if export_info is not None:
         console.print(f"Exported: {export_info['exported_path']}")
+    if clipboard_info is not None:
+        if clipboard_info["copied"]:
+            console.print("Clipboard: copied rendered_context")
+        else:
+            console.print(
+                f"Clipboard: FAILED ({clipboard_info['error']}); use saved package or --export."
+            )
+
+
+@app.command()
+def promote(
+    cache_key: Annotated[str, typer.Argument(help="L3 digest cache key")],
+    asset_id: Annotated[str, typer.Option("--as", help="New draft Background ID")],
+    home: Home = None,
+    vault: Vault = None,
+    project: Annotated[str, typer.Option("--project")] = "default",
+    title: Annotated[str | None, typer.Option("--title")] = None,
+    scope: Annotated[str, typer.Option("--scope")] = "overview",
+    as_json: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Promote a vault-bound L3 cache digest into a new draft Background asset."""
+    if scope not in ("overview", "architecture", "constraints", "profile"):
+        raise typer.BadParameter(
+            "Expected --scope overview, architecture, constraints or profile"
+        )
+    try:
+        binding = bind(workspace(home), vault)
+        res = cache.promote_l3_digest(
+            binding,
+            cache_key,
+            asset_id=asset_id,
+            project=project,
+            title=title,
+            scope=scope,  # type: ignore[arg-type]
+        )
+    except (WorkbenchError, OSError, sqlite3.Error) as exc:
+        fail(exc)
+    if as_json:
+        typer.echo(json.dumps(res.model_dump(mode="json"), ensure_ascii=False))
+        return
+    typer.echo(
+        f"Promoted {res.promoted_from_cache_key[:12]}... -> {res.saved_path} "
+        f"(status={res.status}, refs={res.source_refs_count})"
+    )
 
 
 @app.command("read-doc")

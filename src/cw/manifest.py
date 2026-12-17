@@ -95,6 +95,19 @@ class ReadDocResult(BaseModel):
     content: str
 
 
+class DocumentChunk(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    doc_id: str
+    source_scope: Scope
+    relative_path: str
+    content_hash: str
+    parser_id: str
+    parser_version: str
+    locator: dict[str, int | str]
+    content: str
+
+
 def _short_summary(text: str) -> str:
     cleaned_lines = []
     for line in text.splitlines():
@@ -696,3 +709,305 @@ def read_doc(
         locator=locator,
         content=content,
     )
+
+
+def extract_document_text(relative_path: str, raw: bytes) -> str:
+    """Extract readable plain text from any supported format (.md/.txt/.pdf/.docx)."""
+    suffix = Path(relative_path).suffix.lower()
+    parser_id = SUFFIX_TO_PARSER.get(suffix)
+    if parser_id is None:
+        raise DocumentReadError(f"Unsupported document format: {suffix}")
+    if parser_id == "markdown":
+        _, _, _, _, text = _parse_markdown(raw)
+        return text
+    if parser_id == "txt":
+        _, _, _, _, text = _parse_txt(raw)
+        return text
+    if parser_id == "pdf":
+        _, _, _, confidence, text = _parse_pdf(raw)
+        if confidence == "unsupported_scanned_pdf":
+            raise DocumentReadError(
+                "unsupported_scanned_pdf: scanned PDF contains no extractable text "
+                "and requires OCR preprocessing."
+            )
+        return text
+    _, _, _, _, text = _parse_docx(raw)
+    return text
+
+
+def _split_line_windows(
+    lines: list[str], start_line: int, end_line: int, max_chars: int
+) -> list[tuple[int, int, str]]:
+    windows: list[tuple[int, int, str]] = []
+    cur_start = start_line
+    cur_lines: list[str] = []
+    cur_len = 0
+    for line_no in range(start_line, end_line + 1):
+        line = lines[line_no - 1]
+        add_len = len(line) + 1
+        if cur_lines and cur_len + add_len > max_chars:
+            windows.append((cur_start, line_no - 1, "\n".join(cur_lines)))
+            cur_start = line_no
+            cur_lines = [line]
+            cur_len = add_len
+        else:
+            cur_lines.append(line)
+            cur_len += add_len
+    if cur_lines:
+        windows.append((cur_start, end_line, "\n".join(cur_lines)))
+    return windows
+
+
+def extract_chunks(
+    db: sqlite3.Connection,
+    binding: Binding,
+    doc_id: str,
+    *,
+    max_chunk_chars: int = 6000,
+) -> tuple[DocumentManifest, list[DocumentChunk]]:
+    """Split an authorized document into traceable chunks with verified locators."""
+    scope, rel_path, _, raw, current_hash = _lookup_authorized_document(
+        db, binding, doc_id
+    )
+    manifest = get_or_build_manifest(db, binding, doc_id)
+    parser_id = manifest.parser_id
+    chunks: list[DocumentChunk] = []
+
+    if parser_id == "markdown":
+        lines, toc, _, _, _ = _parse_markdown(raw)
+        if not lines:
+            return manifest, []
+        if toc:
+            # Slice non-overlapping ranges based on consecutive heading start lines
+            bounds: list[tuple[str | None, int, int]] = []
+            if toc[0].start_line and toc[0].start_line > 1:
+                bounds.append((None, 1, toc[0].start_line - 1))
+            for i, entry in enumerate(toc):
+                assert entry.start_line is not None
+                next_start = (
+                    toc[i + 1].start_line - 1
+                    if i + 1 < len(toc) and toc[i + 1].start_line is not None
+                    else len(lines)
+                )
+                bounds.append(
+                    (entry.heading, entry.start_line, max(entry.start_line, next_start))
+                )
+            for heading, s, e in bounds:
+                for ws, we, text in _split_line_windows(lines, s, e, max_chunk_chars):
+                    if not text.strip():
+                        continue
+                    loc: dict[str, int | str] = {"start_line": ws, "end_line": we}
+                    if heading:
+                        loc["heading"] = heading
+                    chunks.append(
+                        DocumentChunk(
+                            doc_id=doc_id,
+                            source_scope=scope,
+                            relative_path=rel_path,
+                            content_hash=current_hash,
+                            parser_id=parser_id,
+                            parser_version=manifest.parser_version,
+                            locator=loc,
+                            content=text,
+                        )
+                    )
+        else:
+            for ws, we, text in _split_line_windows(
+                lines, 1, len(lines), max_chunk_chars
+            ):
+                if text.strip():
+                    chunks.append(
+                        DocumentChunk(
+                            doc_id=doc_id,
+                            source_scope=scope,
+                            relative_path=rel_path,
+                            content_hash=current_hash,
+                            parser_id=parser_id,
+                            parser_version=manifest.parser_version,
+                            locator={"start_line": ws, "end_line": we},
+                            content=text,
+                        )
+                    )
+    elif parser_id == "txt":
+        lines, _, _, _, _ = _parse_txt(raw)
+        if lines:
+            for ws, we, text in _split_line_windows(
+                lines, 1, len(lines), max_chunk_chars
+            ):
+                if text.strip():
+                    chunks.append(
+                        DocumentChunk(
+                            doc_id=doc_id,
+                            source_scope=scope,
+                            relative_path=rel_path,
+                            content_hash=current_hash,
+                            parser_id=parser_id,
+                            parser_version=manifest.parser_version,
+                            locator={"start_line": ws, "end_line": we},
+                            content=text,
+                        )
+                    )
+    elif parser_id == "pdf":
+        if manifest.toc_confidence == "unsupported_scanned_pdf":
+            raise DocumentReadError(
+                "unsupported_scanned_pdf: scanned PDF contains no extractable text "
+                "and requires OCR preprocessing."
+            )
+        pages, toc, _, _, _ = _parse_pdf(raw)
+        page_to_heading: dict[int, str] = {}
+        for entry in toc:
+            if entry.start_page is not None and entry.start_page not in page_to_heading:
+                page_to_heading[entry.start_page] = entry.heading
+        cur_start = 1
+        cur_parts: list[str] = []
+        cur_len = 0
+        for pno, page_text in enumerate(pages, start=1):
+            piece = f"[Page {pno}]\n{page_text.strip()}"
+            if cur_parts and cur_len + len(piece) > max_chunk_chars:
+                loc = {"start_page": cur_start, "end_page": pno - 1}
+                if cur_start in page_to_heading:
+                    loc["heading"] = page_to_heading[cur_start]
+                chunks.append(
+                    DocumentChunk(
+                        doc_id=doc_id,
+                        source_scope=scope,
+                        relative_path=rel_path,
+                        content_hash=current_hash,
+                        parser_id=parser_id,
+                        parser_version=manifest.parser_version,
+                        locator=loc,
+                        content="\n\n".join(cur_parts),
+                    )
+                )
+                cur_start = pno
+                cur_parts = [piece]
+                cur_len = len(piece)
+            else:
+                cur_parts.append(piece)
+                cur_len += len(piece)
+        if cur_parts:
+            loc = {"start_page": cur_start, "end_page": len(pages)}
+            if cur_start in page_to_heading:
+                loc["heading"] = page_to_heading[cur_start]
+            chunks.append(
+                DocumentChunk(
+                    doc_id=doc_id,
+                    source_scope=scope,
+                    relative_path=rel_path,
+                    content_hash=current_hash,
+                    parser_id=parser_id,
+                    parser_version=manifest.parser_version,
+                    locator=loc,
+                    content="\n\n".join(cur_parts),
+                )
+            )
+    else:  # docx
+        blocks, toc, _, _, _ = _parse_docx(raw)
+        total_paras = sum(1 for kind, _, _ in blocks if kind == "paragraph")
+        para_to_heading = {
+            e.start_paragraph: e.heading for e in toc if e.start_paragraph is not None
+        }
+        cur_start = 1
+        cur_end = 1
+        cur_parts = []
+        cur_len = 0
+        for kind, idx, text in blocks:
+            if kind == "paragraph":
+                cur_end = idx
+            if not text:
+                continue
+            piece = f"[P{idx}] {text}" if kind == "paragraph" else text
+            if cur_parts and cur_len + len(piece) > max_chunk_chars:
+                end_p = max(cur_start, cur_end - (1 if kind == "paragraph" else 0))
+                loc = {"start_paragraph": cur_start, "end_paragraph": end_p}
+                if cur_start in para_to_heading:
+                    loc["heading"] = para_to_heading[cur_start]
+                chunks.append(
+                    DocumentChunk(
+                        doc_id=doc_id,
+                        source_scope=scope,
+                        relative_path=rel_path,
+                        content_hash=current_hash,
+                        parser_id=parser_id,
+                        parser_version=manifest.parser_version,
+                        locator=loc,
+                        content="\n".join(cur_parts),
+                    )
+                )
+                cur_start = max(1, cur_end)
+                cur_parts = [piece]
+                cur_len = len(piece)
+            else:
+                cur_parts.append(piece)
+                cur_len += len(piece)
+        if cur_parts and total_paras > 0:
+            loc = {"start_paragraph": cur_start, "end_paragraph": total_paras}
+            if cur_start in para_to_heading:
+                loc["heading"] = para_to_heading[cur_start]
+            chunks.append(
+                DocumentChunk(
+                    doc_id=doc_id,
+                    source_scope=scope,
+                    relative_path=rel_path,
+                    content_hash=current_hash,
+                    parser_id=parser_id,
+                    parser_version=manifest.parser_version,
+                    locator=loc,
+                    content="\n".join(cur_parts),
+                )
+            )
+    return manifest, chunks
+
+
+def verify_source_ref_locator(
+    binding: Binding,
+    *,
+    source_scope: Scope,
+    rel_path: str,
+    expected_hash: str,
+    locator: dict[str, int | str] | None,
+) -> None:
+    """Re-verify path, scope, hash, and locator bounds against current file on disk."""
+    path = binding.source(source_scope, rel_path)
+    if not path.is_file():
+        raise WorkbenchError(f"Source file missing on disk: {rel_path}")
+    raw = path.read_bytes()
+    if digest(raw) != expected_hash:
+        raise WorkbenchError(f"Source file changed on disk: {rel_path}")
+    if not locator:
+        return
+    suffix = Path(rel_path).suffix.lower()
+    parser_id = SUFFIX_TO_PARSER.get(suffix)
+    if parser_id in ("markdown", "txt"):
+        lines = raw.decode("utf-8-sig").replace("\r\n", "\n").splitlines()
+        s = locator.get("start_line")
+        e = locator.get("end_line")
+        if (
+            isinstance(s, int)
+            and isinstance(e, int)
+            and (s < 1 or e < s or e > len(lines))
+        ):
+            raise WorkbenchError(f"Cached line locator out of range for {rel_path}")
+    elif parser_id == "pdf":
+        pages, _, _, _, _ = _parse_pdf(raw)
+        s = locator.get("start_page")
+        e = locator.get("end_page")
+        if (
+            isinstance(s, int)
+            and isinstance(e, int)
+            and (s < 1 or e < s or e > len(pages))
+        ):
+            raise WorkbenchError(f"Cached page locator out of range for {rel_path}")
+    elif parser_id == "docx":
+        blocks, _, _, _, _ = _parse_docx(raw)
+        total_paras = sum(1 for kind, _, _ in blocks if kind == "paragraph")
+        s = locator.get("start_paragraph")
+        e = locator.get("end_paragraph")
+        if (
+            isinstance(s, int)
+            and isinstance(e, int)
+            and (s < 1 or e < s or e > total_paras)
+        ):
+            raise WorkbenchError(
+                f"Cached paragraph locator out of range for {rel_path}"
+            )

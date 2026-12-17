@@ -25,6 +25,7 @@ from .llm import (
     resolve_provider,
     wrap_untrusted_material,
 )
+from .manifest import SUFFIX_TO_PARSER, extract_document_text
 from .models import (
     HEADINGS,
     BackgroundAsset,
@@ -139,17 +140,14 @@ def _read_source(binding: Binding, source_path: str) -> tuple[str, Path, str, st
     path = binding.source(scope, source_path)
     if not path.is_file():
         raise WorkbenchError(f"Source file not found: {source_path}")
-    if path.suffix.lower() not in TEXT_SUFFIXES:
+    if path.suffix.lower() not in SUFFIX_TO_PARSER:
         raise WorkbenchError(
-            f"Unsupported format '{path.suffix}' for Phase 2 distillation; "
-            "provide a UTF-8 .md or .txt source (PDF/DOCX parsers arrive in Phase 3)."
+            f"Unsupported format '{path.suffix}' for distillation; "
+            "supported formats are .md, .txt, .pdf, and .docx."
         )
     raw = path.read_bytes()
     content_hash = digest(raw)
-    try:
-        text = raw.decode("utf-8-sig").replace("\r\n", "\n")
-    except UnicodeDecodeError as exc:
-        raise WorkbenchError(f"Source file is not valid UTF-8: {source_path}") from exc
+    text = extract_document_text(source_path, raw)
     return scope, path, content_hash, text
 
 
