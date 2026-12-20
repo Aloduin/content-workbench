@@ -203,3 +203,70 @@ def test_untrusted_material_escapes_xml_and_prompt_hash_tracks_edits(home):
     p2 = load_prompt(home, "distill_background_v1")
     assert p1.version == p2.version
     assert p1.content_hash != p2.content_hash
+
+
+def test_pi_cli_provider_defaults_remote_and_runs_without_shell(home, monkeypatch):
+    work = bind(home, "work")
+    pi_cfg = ProviderConfig(
+        kind="pi_cli",
+        command="pi",
+        pi_provider="qwen-token-plan-cn",
+        default_model="qwen3.6-plus",
+        thinking="off",
+    )
+    # Fail-closed: pi_cli defaults to remote=True since Pi may call cloud models
+    assert pi_cfg.is_remote() is True
+    assert pi_cfg.endpoint_host() == "pi-cli:qwen-token-plan-cn"
+    with pytest.raises(RemotePolicyError):
+        enforce_remote_policy(
+            work,
+            "pi",
+            pi_cfg,
+            "qwen3.6-plus",
+            source_scopes=["shared"],
+            source_paths=["sources/shared/courses/a.md"],
+            purpose="distill",
+            confirm=lambda _: True,
+        )
+
+    # Reject shell metacharacters in command
+    bad_cfg = ProviderConfig(kind="pi_cli", command="pi && whoami")
+    with pytest.raises(WorkbenchError, match="Invalid CLI command"):
+        bad_cfg.resolve_cli_argv()
+
+    # Mocked subprocess execution passes user_prompt via stdin and disables tools/sessions
+    import subprocess
+
+    captured: dict = {}
+
+    class FakeCompleted:
+        returncode = 0
+        stdout = '{"ok": true}\n'
+        stderr = ""
+
+    def fake_run(cmd, **kwargs):
+        captured["cmd"] = cmd
+        captured["kwargs"] = kwargs
+        return FakeCompleted()
+
+    monkeypatch.setattr("cw.llm.shutil.which", lambda name: "/usr/bin/pi")
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    settings = load_settings(home)
+    settings.llm.providers["pi"] = pi_cfg
+    client = OpenAICompatibleClient(settings.llm)
+    resp = client.complete(
+        provider="pi",
+        model_id="qwen3.6-plus",
+        system_prompt="Return JSON.",
+        user_prompt="Hello world",
+    )
+    assert resp.content == '{"ok": true}'
+    assert "--no-tools" in captured["cmd"]
+    assert "--no-session" in captured["cmd"]
+    assert "--provider" in captured["cmd"]
+    assert "qwen-token-plan-cn" in captured["cmd"]
+    assert all("\n" not in arg for arg in captured["cmd"])
+    assert "Return JSON." in captured["kwargs"]["input"]
+    assert "Hello world" in captured["kwargs"]["input"]
+    assert "shell" not in captured["kwargs"]
