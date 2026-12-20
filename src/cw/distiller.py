@@ -249,6 +249,13 @@ def _verify_previous_snapshot(
         )
 
 
+def _strip_leading_heading(heading: str, content: str) -> str:
+    lines = content.strip().splitlines()
+    if lines and re.fullmatch(rf"##[ \t]+{re.escape(heading)}[ \t]*", lines[0].strip()):
+        return "\n".join(lines[1:]).strip()
+    return content.strip()
+
+
 def _render_bullets(items: list[str]) -> str:
     return "\n".join(f"- {item}" for item in items) if items else "- (待补充)"
 
@@ -441,10 +448,10 @@ def distill_skill_stage2(
         tags=payload.tags,
     )
     body = (
-        f"## {HEADINGS[0]}\n{payload.applicable_scenarios.strip()}\n\n"
-        f"## {HEADINGS[1]}\n{payload.sop.strip()}\n\n"
-        f"## {HEADINGS[2]}\n{payload.checklist.strip()}\n\n"
-        f"## {HEADINGS[3]}\n{payload.anti_patterns.strip()}\n"
+        f"## {HEADINGS[0]}\n{_strip_leading_heading(HEADINGS[0], payload.applicable_scenarios)}\n\n"
+        f"## {HEADINGS[1]}\n{_strip_leading_heading(HEADINGS[1], payload.sop)}\n\n"
+        f"## {HEADINGS[2]}\n{_strip_leading_heading(HEADINGS[2], payload.checklist)}\n\n"
+        f"## {HEADINGS[3]}\n{_strip_leading_heading(HEADINGS[3], payload.anti_patterns)}\n"
     )
     rendered = dump_asset(asset, body)
     rel_out = f"vaults/{binding.vault}/skills/{chosen_id}.md"

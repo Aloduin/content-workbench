@@ -6,6 +6,7 @@
 
 ### Phase 5 · FastMCP Server 与 MVP 闭环
 
+- 新增 `pi_cli` 轻量 CLI Provider 适配（`src/cw/llm.py`），支持以 `--no-tools --no-session` 非交互方式复用本机 Pi Agent 执行蒸馏、Skill Testing 与 L3 摘要；默认按远程策略（`remote=True`）走 Vault 外发与显式确认。
 - 新增官方 `mcp` SDK（提供 `FastMCP`）依赖与 `src/cw/mcp_server.py`，实现启动时硬绑定单一业务 Vault 的 FastMCP stdio 服务（`cw serve-mcp --vault <vault>`）。
 - 暴露四个无 `vault` 参数的 MCP Tools：`compile_context`（固定 `mcp_agent`）、`read_doc`（仅已索引 `doc_id`、标注不可信数据）、`search_assets`（SQL 与磁盘双重隔离校验）和 `propose_history_snapshot`（独占写入 `histories/drafts/` 草稿，不修改已有 `active` 快照）。
 - 补充 MCP 双向 Vault 隔离、Tool Schema 契约检查及端到端 FastMCP 协议测试（`tests/test_mcp_tools.py`）和 [Phase 5 接入与验收指南](docs/phase-5.md)。

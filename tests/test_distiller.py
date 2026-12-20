@@ -84,7 +84,7 @@ def test_skill_two_stage_distillation_forces_draft_and_preserves_source(home):
                 "priority": "high",
                 "triggers": ["系统架构设计"],
                 "tags": ["architecture"],
-                "applicable_scenarios": "用于高并发或复杂服务架构设计，不适用于纯文字转写。",
+                "applicable_scenarios": "## 适用场景\n用于高并发或复杂服务架构设计，不适用于纯文字转写。",
                 "sop": "1. 明确业务与硬件约束\n2. 比较至少两个备选方案\n3. 分析单点故障",
                 "checklist": "- 已列出约束\n- 已比较备选方案",
                 "anti_patterns": "- 没有规模依据时默认引入 Kubernetes",
@@ -127,7 +127,7 @@ def test_skill_two_stage_distillation_forces_draft_and_preserves_source(home):
     assert asset.source_course == "sys-design-course"
     assert asset.source_refs[0].content_hash == digest(src_bytes)
     for heading in HEADINGS:
-        assert f"## {heading}" in body
+        assert body.count(f"## {heading}") == 1
 
     # Original source untouched, Skill draft indexes cleanly
     assert src.read_bytes() == src_bytes
