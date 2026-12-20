@@ -2,7 +2,7 @@
 
 Context Workbench 将项目背景、决策历史和经审核的方法论，按任务配方编译成可追溯的上下文包。同一套资料可以交给支持 MCP 的 Agent 按需读取，也可以整理成带引用的摘要供网页版 AI 使用。
 
-**MVP Phase 1–5 工程能力已全部完成**，覆盖本地资产管理、知识蒸馏与 Skill Testing、四种文档解析与 L2 按需读取、L1 + L2/L3 上下文编译、Vault 隔离缓存与 Promote、网页版剪贴板交付以及 FastMCP stdio 服务（`cw init`、`cw index`、`cw search`、`cw distill`、`cw skill-test`、`cw compose`、`cw read-doc`、`cw promote`、`cw serve-mcp`）。
+**当前版本：`v0.1.0`（MVP Phase 1–5 完整基线）**，覆盖本地资产管理、知识蒸馏与 Skill Testing、四种文档解析与 L2 按需读取、L1 + L2/L3 上下文编译、Vault 隔离缓存与 Promote、网页版剪贴板交付以及 FastMCP stdio 服务（`cw init`、`cw index`、`cw search`、`cw distill`、`cw skill-test`、`cw compose`、`cw read-doc`、`cw promote`、`cw serve-mcp`）。
 
 ## 快速开始
 
@@ -49,7 +49,7 @@ uv run cw search "技术文档" --vault personal
 | [Phase 4 L3 摘要与 Promote](docs/phase-4.md) | L3 Map-Reduce 摘要、Vault 隔离缓存、`cw promote` 与 `--copy` 剪贴板交付 |
 | [Phase 5 MCP Server 与验收](docs/phase-5.md) | `cw serve-mcp`、四个硬绑定 Vault 的 MCP Tools 与跨 Agent 对照验收 |
 | [多 Agent 开发规范](AGENTS.md) | 任务分工、文件归属、代码规范、Git、版本管理、CI 和交接要求 |
-| [变更日志](CHANGELOG.md) | 未发布改动、兼容性与恢复方式 |
+| [变更日志](CHANGELOG.md) | `v0.1.0` 发布说明、兼容性与索引恢复方式 |
 | [MVP 项目架构](docs/architecture.md) | 从一次编译理解模块职责、数据流、权限边界和分阶段交付 |
 | [V1.2 工程修订（已采纳）](docs/spec-v1.2-proposal.md) | 对 V1.1 的五处生效增量修订，包含字段、约束、算法和验收案例 |
 | [V1.1 工程规范原文](docs/spec-v1.1.txt) | 查阅完整资产格式、命令、MCP 接口和验收要求 |

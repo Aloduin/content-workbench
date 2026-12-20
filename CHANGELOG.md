@@ -1,43 +1,43 @@
 # 变更日志
 
-软件版本采用[仓库版本管理规则](AGENTS.md)。工程规范版本独立维护。发布时再将未发布条目归入对应版本并记录日期。
+软件版本采用 SemVer，以 `pyproject.toml` 中的项目版本为准，发布标签格式为 `vX.Y.Z`。工程规范版本（V1.1 / V1.2）独立维护。
 
 ## 未发布
 
-### Phase 5 · FastMCP Server 与 MVP 闭环
+（暂无）
 
-- 新增 `pi_cli` 轻量 CLI Provider 适配（`src/cw/llm.py`），支持以 `--no-tools --no-session` 非交互方式复用本机 Pi Agent 执行蒸馏、Skill Testing 与 L3 摘要；默认按远程策略（`remote=True`）走 Vault 外发与显式确认。
-- 新增官方 `mcp` SDK（提供 `FastMCP`）依赖与 `src/cw/mcp_server.py`，实现启动时硬绑定单一业务 Vault 的 FastMCP stdio 服务（`cw serve-mcp --vault <vault>`）。
-- 暴露四个无 `vault` 参数的 MCP Tools：`compile_context`（固定 `mcp_agent`）、`read_doc`（仅已索引 `doc_id`、标注不可信数据）、`search_assets`（SQL 与磁盘双重隔离校验）和 `propose_history_snapshot`（独占写入 `histories/drafts/` 草稿，不修改已有 `active` 快照）。
-- 补充 MCP 双向 Vault 隔离、Tool Schema 契约检查及端到端 FastMCP 协议测试（`tests/test_mcp_tools.py`）和 [Phase 5 接入与验收指南](docs/phase-5.md)。
+## [0.1.0] - 2026-12-20
 
-### Phase 4 · L3 动态摘要、隔离缓存、Promote 与剪贴板交付
+首个完整 **Context Workbench MVP** 发布版本，覆盖工程规范 [V1.1](docs/spec-v1.1.txt) 与已采纳的 [V1.2 增量修订](docs/spec-v1.2-proposal.md) 全部 Phase 1–5 能力。
 
-- 新增 `pyperclip>=1.9` 依赖（V1.1 第 0.2 节）及 `l3_digest_cache` 缓存表（`(vault, cache_key)` 联合主键，兼容 `user_version=2`），新增默认模板 `templates/l3_digest_v1.md`。
-- 新增 `src/cw/cache.py`，实现 V1.2 第 04 项规范化 JSON 指纹（含有效 `l3_budget_limit`）、任务定向 Map-Reduce 溯源摘要、预算优先级压缩、命中/Promote 前全量权限与定位复核、防存在性探测错误以及 `cw promote` 晋升为 `status: draft` 的 Background。
-- `src/cw/compiler.py` 与 `src/cw/cli.py` 接入 `web_chat + auto/force` 与 `mcp_agent + force` L3 路由、`cw compose --copy`（失败不覆盖已保存包）和 `cw promote`；`src/cw/distiller.py` 衔接 PDF/DOCX 文本提取。
+### 新增功能
 
-### Phase 3 · 文档解析、L2 按需读取与 L1 + L2 编译器
-
-- 新增 `pymupdf`、`python-docx` 依赖（V1.1 第 0.2 节）及统一估算模块（`src/cw/tokenizer.py`），SQLite 新增 `l2_manifest_cache` 缓存表（向后兼容 `user_version=2`）。
-- 新增四种文档解析器与按需读取模块（`src/cw/manifest.py`）：支持 Markdown、TXT、PDF（书签 / 启发式 / 仅页码 / 扫描件识别）和 DOCX（Heading 样式 / 段落 / 表格），`read_doc` 仅接受已索引 `doc_id` 且禁止多定位冲突与越界回退全文。
-- 新增安全 XML 渲染器（`src/cw/renderer.py`）与 L1 + L2 编译器（`src/cw/compiler.py`），完整实现状态过滤、同项目多 active History 冲突检测、V1.2 Token 预算与整包二次核算、不可变包落盘与 Debugger 诊断。
-- CLI 新增 `cw compose`（含安全 `--export` 与 `--force`）和 `cw read-doc` 命令。
-
-### Phase 2 · 蒸馏、隐私策略与 Skill Testing
-
-- 新增 `openai` SDK 依赖及统一 LLM 适配层（`src/cw/llm.py`），支持版本化 Prompt 模板、不可信材料 XML 转义隔离、按 Vault 生效的远程 LLM 隐私策略及交互确认，禁止本地失败静默回退云端。
-- 新增 `cw distill` 命令（`src/cw/distiller.py`），支持课程两阶段蒸馏为 Skill 草稿、项目文档蒸馏为 Background 草稿、长对话蒸馏为 History 草稿（写入 `histories/drafts/` 且独占不覆盖）；所有 AI 产出强制 `status: draft`。
-- 新增 `cw skill-test` 命令（`src/cw/skill_eval.py`），支持三层测试（静态检查、自动输出检查、可选 LLM Judge），在 `packages/<vault>/skill_evals/` 下保存不可变审计报告并强制保留人工审核环节。
-
-### Phase 1 · 本地资产管理（已对齐 V1.2）
-
-- 新增 `cw init`、`cw index` 和 `cw search`，支持四类资产、中文关键词检索、文档指纹和 Token 估算。
-- 采纳 V1.2 工程修订：`assets_meta` 升级为 `(vault, id)` 联合主键（索引结构版本 `2`），Recipe 与引用解析采用裸 ID（仅当前 Vault）和 `shared:<id>` 显式前缀。
-- `HistoryAsset` 支持 `draft` 状态、`histories/drafts/` 目录、`previous_snapshot_id` 与 `open_questions`；`BackgroundAsset` 支持 `promoted_from_cache_key`；`SkillAsset` 支持 `publications`、`publication_id` 与 `provenance`，共享区非法文件采用 fail-closed 中止索引。
-- personal 和 work 分区检索，支持显式共享的 verified Skill。索引更新失败时回滚。
-- 新增 Windows 与 Ubuntu 的 Python 3.11、3.13 验证矩阵。
+- **Phase 1 · 本地资产管理与 V1.2 索引**（`cw init`、`cw index`、`cw search`）
+  - 支持 Background、History、Skill、Recipe 四类可复用资产的 Pydantic v2 严格校验与 Markdown/YAML 读写。
+  - SQLite FTS5 + `jieba` 中文预分词检索，采用 `(vault, id)` 联合主键（索引结构版本 `2`）和 `shared:<id>` 显式共享引用解析。
+  - `personal` / `work` 双业务 Vault 与 Source Scope 硬隔离（拒绝路径穿越、符号链接、目录联接与多硬链接）；`HistoryAsset` 支持 `draft`、`histories/drafts/`、`previous_snapshot_id` 与 `open_questions`；`SkillAsset` 支持 `publications`、`publication_id` 与 `provenance`（共享区 fail-closed 索引校验）。
+- **Phase 2 · 知识蒸馏、隐私路由与 Skill Testing**（`cw distill`、`cw skill-test`）
+  - 统一 LLM 适配层（`openai_compatible` HTTP 与轻量 `pi_cli` CLI Provider），支持版本化 Prompt 模板、不可信材料 XML 转义隔离、按 Vault 生效的远程外发策略与显式确认，禁止本地失败静默回退云端。
+  - 支持课程两阶段蒸馏为 Skill 草稿、文档蒸馏为 Background 草稿、长对话蒸馏为 History 草稿，全部强制写入 `status: draft` 且独占不覆盖。
+  - 支持三层 Skill Testing（静态检查、自动输出检查、可选 LLM Judge），在 `packages/<vault>/skill_evals/` 下保存不可变审计报告并保留人工审核环节。
+- **Phase 3 · 四种文档解析、L2 按需读取与 L1 + L2 编译器**（`cw compose`、`cw read-doc`）
+  - 统一 `cl100k_base` 近似 Token 估算器（`src/cw/tokenizer.py`）与 `l2_manifest_cache` 缓存表。
+  - 支持 Markdown、TXT、PDF（PyMuPDF：书签 / 启发式 / 仅页码 / `unsupported_scanned_pdf` 识别）和 DOCX（python-docx：Heading 样式 / 段落 / 表格）；`read_doc` 仅接受已索引 `doc_id` 且禁止多定位冲突与越界回退全文。
+  - 安全 XML 渲染器与确定性 L1 + L2 编译器：固定顺序渲染（`<security_notice>` 首位、`<methodology_skills>` 末位）、结构化历史渲染、同项目多 `active` History 冲突拦截、V1.2 Token 预算与整包二次核算、不可变上下文包落盘及安全 `--export` / `--force`。
+- **Phase 4 · L3 动态摘要、隔离缓存、Promote 与剪贴板交付**（`cw compose --copy`、`cw promote`）
+  - 任务定向 Map-Reduce 可溯源摘要与预算优先级压缩。
+  - 按 `(vault, cache_key)` 隔离的 `l3_digest_cache`，规范化 JSON 指纹覆盖 Vault、排序来源、Prompt 哈希、版本及有效 `l3_budget_limit`；命中与 Promote 前复核全部来源权限、真实路径、文件哈希与定位区间，跨库或缺失键统一返回 `缓存不可用`。
+  - 支持 `cw promote` 将 L3 摘要晋升为 `status: draft` 的 Background（保留 `promoted_from_cache_key` 与完整 `source_refs`），支持 `cw compose --copy` 网页版剪贴板交付（失败时保留已保存包并如实报错）。
+- **Phase 5 · FastMCP Server 与跨 Agent 交付**（`cw serve-mcp`）
+  - 基于官方 `mcp` SDK（`mcp.server.fastmcp.FastMCP`）构建启动时硬绑定单一业务 Vault 的 stdio 服务。
+  - 暴露四个无 `vault` 参数的 MCP Tools：`compile_context`、`read_doc`、`search_assets`、`propose_history_snapshot`。
 
 ### 兼容性与恢复
 
-索引结构版本已从 `1` 升至 `2`（`assets_meta` 改为 `(vault, id)` 联合主键）。若存在旧版 `user_version=1` 的索引文件，请先备份工作区，将 `index/context.db` 移出索引目录，再对两个业务 Vault 分别运行 `cw index --vault <vault> --rebuild`。既有 Recipe 引用共享 Skill 时须补充 `shared:` 前缀；`vaults/shared/skills/` 中的共享副本须补齐 `provenance` 及对应发布字段。保留原始资料和资产文件。
+- 当前 SQLite 索引结构版本为 `2`（包含 `assets_meta`、`assets_fts`、`documents`、`l2_manifest_cache`、`l3_digest_cache`）。
+- 若存在早期 `user_version=1` 的开发索引文件，请先备份工作区，移出 `index/context.db`，按需补充 Recipe 的 `shared:` 前缀与共享 Skill 的 `provenance` 字段，再对 `personal` 和 `work` 分别运行 `cw index --vault <vault> --rebuild`。原始资料 `sources/` 和资产文件不会被改写。
+
+### 发布前验证记录
+
+- **自动化 CI 矩阵**：Ubuntu / Windows × Python 3.11 / 3.13 全绿（73 项自动化测试，含 Vault/Scope 双向隔离、四种文档解析、Token 预算、L3 缓存指纹失效、远程隐私策略与 FastMCP 协议测试）。
+- **真实语料闭环实测**：在隔离工作区使用 40 篇公开 Anthropic Engineering 技术博客完成索引、`read-doc`、两阶段 Skill 与 Background 蒸馏、三层 `cw skill-test --judge`、L1+L2/L3 编译、缓存命中、`cw promote` 与进程内 MCP 双向隔离验证。
