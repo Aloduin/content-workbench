@@ -1,5 +1,7 @@
 # Phase 1 使用与验证
 
+> [V1.3 评审稿](spec-v1.3-proposal.md) 尚未生效。§01 拟新增文件版本检查与只读 doctor。§05 拟为会话导入提供唯一的新建例外。现有索引仍不写原文，恢复时需提供 Recipe 依赖的文件。
+
 从 [快速开始](../README.md) 建立数据目录。运行 `uv run cw --help` 查看命令。重复执行 init 会补齐目录和索引表，保留已有配置与资产。默认不绑定 Vault，需要时可在 config/settings.yaml 将 default_vault 改成 work 或 personal。
 
 ## 文件与状态
