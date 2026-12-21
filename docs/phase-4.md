@@ -1,6 +1,6 @@
 # Phase 4 L3 动态摘要、Vault 隔离缓存、Promote 与网页版交付
 
-> [V1.3 评审稿](spec-v1.3-proposal.md) 尚未生效。§04 拟将工作状态用于网页版和 MCP 两种目标。交接单提升到 History 与现有 L3 摘要提升到 Background 是两条独立路径。§05 的 from-session 需要原文且遵守模型外发策略。
+> [V1.3](spec-v1.3-proposal.md) 已采纳，以下内容待 M1.4–M1.6 实现。§04 将工作状态用于网页版和 MCP 两种目标。交接单提升到 History 与现有 L3 摘要提升到 Background 是两条独立路径。§05 的 from-session 需要原文且遵守模型外发策略。
 
 Phase 4 在 Phase 1–3 基线上实现了任务定向 L3 Map-Reduce 摘要、按 Vault 隔离的 `l3_digest_cache`、`cw promote` 草稿晋升以及网页版 `--copy` 剪贴板交付，并将 PDF/DOCX 解析能力衔接到 Distiller。
 

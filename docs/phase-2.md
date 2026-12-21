@@ -1,6 +1,6 @@
 # Phase 2 蒸馏、审核与 Skill Testing
 
-> [V1.3 评审稿](spec-v1.3-proposal.md) 尚未生效。§02 拟将以下手工流程封装为 review，所有确认先于写入。测试报告须与当前 Skill 的 Vault、ID、版本和内容哈希匹配。§04 的 state promote 只生成 History 草稿，候选决定仍须人工核对。
+> [V1.3](spec-v1.3-proposal.md) 已采纳，以下内容待 M1.2 / M1.6 实现，当前仍为手工流程。§02 将以下手工流程封装为 review，所有确认先于写入。测试报告须与当前 Skill 的 Vault、ID、版本和内容哈希匹配。§04 的 state promote 只生成 History 草稿，候选决定仍须人工核对。
 
 Phase 2 在 Phase 1 资产管理基线上新增了 LLM Provider 隐私路由、三类资产蒸馏（`cw distill`）和三层 Skill Testing（`cw skill-test`）。所有 AI 生成内容默认落盘为草稿，禁止自动发布为 `verified` 或 `active`。
 

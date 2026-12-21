@@ -2,16 +2,16 @@
 
 本文按 [V1.1 工程规范](spec-v1.1.txt) 和已采纳的 [V1.2 工程修订](spec-v1.2-proposal.md) 描述目标架构。
 
-## 里程碑 1 设计边界（待采纳）
+## 里程碑 1 设计边界（V1.3，已采纳）
 
-以下为 [V1.3 评审稿](spec-v1.3-proposal.md) 的增量设计。后文第 1–5 节仍描述当前实施基线。采纳前，所有入口继续遵守原始资料只读规则。
+以下为已采纳的 [V1.3 修订](spec-v1.3-proposal.md) 的增量设计，按 M1.1–M1.8 分阶段落地，M1.1（格式版本与只读 doctor）已实现。后文第 1–5 节描述 v0.1.0 基线，随各阶段合入逐步更新。除 M1.5 的 `cw import-session` 外，所有入口继续遵守原始资料只读规则。
 
-| 责任边界 | 拟增加的行为 | 失败时的处理 |
+| 责任边界 | V1.3 新增行为 | 失败时的处理 |
 | --- | --- | --- |
-| 文件与索引 | doctor 独立只读检查，review 按 Vault 互斥并保存本地恢复记录 | 未完成审批阻断相关编译，维护者核对哈希后恢复 |
+| 文件与索引 | doctor 独立只读检查（M1.1 已实现），review 按 Vault 互斥并保存本地恢复记录 | 未完成审批阻断相关编译，维护者核对哈希后恢复 |
 | 项目与任务 | CLI、MCP 共用项目校验。任务优先使用显式名称，其次使用当前分支 | 缺任务时编译降级，交接工具拒绝。错误声明不能切换 Vault |
 | 工作状态 | state 按 Vault、项目、任务存完整未审核快照，检查前序，单独计入预算 | 并发冲突要求重读合并。过期或超额整份排除 |
-| 原始资料 | 仅拟允许 import-session 在绑定业务区的 conversations 下独占新建脱敏快照。Hook 还须通过本机授权与归属核验 | 来源不明时 Hook 拒绝，禁止借 MCP 导入任意路径 |
+| 原始资料 | 仅允许 import-session 在绑定业务区的 conversations 下独占新建脱敏快照。Hook 还须通过本机授权与归属核验 | 来源不明时 Hook 拒绝，禁止借 MCP 导入任意路径 |
 | 知识沉淀 | from-session 绑定已核验的快照，state promote 幂等生成 History 草稿，再人工审批 | 未关联时禁止猜测原文，候选决定不直接进入 L1 |
 
 轻量恢复同步 Vault、state、必要配置及索引硬依赖，缺失的可选会话只能标为不可用。完整恢复还要显式备份来源文件。两者都重建索引，不同步本机 Hook 授权、缓存或未完成操作记录。备份前先处理未完成审批。
@@ -56,12 +56,14 @@ flowchart TD
 | 数据位置 | 责任与写入规则 |
 | --- | --- |
 | `config/settings.yaml` | 配置 Vault、可见 Scope、模型和默认预算。密钥只从环境变量或系统密钥管理读取 |
-| `sources/{personal,work,shared}/` | 用户维护原始课程、文档和会话。系统只读，解析器不回写 |
+| `sources/{personal,work,shared}/` | 用户维护原始课程、文档和会话。系统只读，解析器不回写。M1.5 起 `cw import-session` 是唯一例外，仅能在 `sources/<绑定 Vault>/conversations/` 独占新建 |
 | `vaults/{personal,work}/` | backgrounds、histories、skills 使用 Markdown 与 YAML Frontmatter，recipes 使用 YAML |
 | `vaults/shared/skills/` | 仅存人工显式发布并通过校验的共享 Skill 副本 |
 | `templates/` | 蒸馏与摘要 Prompt。缓存指纹同时包含版本和实际内容哈希 |
 | `index/context.db` | 资产元数据、FTS5、Manifest、L3 缓存。重建一个 Vault 时保留另一 Vault 的私有记录 |
 | `packages/<vault>/` | 每次编译的最终正文、依赖指纹和诊断记录。默认新建，不覆盖历史交付 |
+| `state/<vault>/`（M1.4 起） | 未审核的任务交接单，独占新建、不覆盖，随 Vault 同步，不进索引和 L1 |
+| `operations/<vault>/`（M1.2 起） | review 审批的本地恢复记录，不进 Git、索引或上下文，未完成时阻止受影响的编译 |
 
 ### 模块职责
 
@@ -76,6 +78,7 @@ flowchart TD
 | `distiller.py`、`llm.py` | 处理课程、对话、项目文档，统一执行模型调用策略 | 只允许蒸馏与 L3 调用模型处理原资料，禁止静默外发 |
 | `compiler.py` | 解析 Recipe，选择资产，调度 L2 或 L3，汇总 Debugger | CLI 和 MCP 共用同一个编译过程 |
 | `tokenizer.py`、`renderer.py` | 估算 Token、转义动态文本、按协议渲染正文 | 默认 cl100k_base，最终整包复核 |
+| `formats.py`、`doctor.py` | 声明各类文件支持的 `format_version` 区间，执行只读体检 | 高于上限 fail-closed 并提示升级。体检用只读连接，不联网、不建文件、不修复 |
 
 入口依赖业务模块，业务模块依赖模型、权限和存储接口。底层模块不反向调用 CLI，也不读取客户端传入的 Vault。核心调用形式为 `compile_context(binding, request) -> CompileResult`，binding 由进程内部创建，独立于可序列化的 CompileRequest。
 
