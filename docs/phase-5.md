@@ -1,6 +1,6 @@
 # Phase 5 FastMCP Server 与跨 Agent 验收
 
-> [V1.3 评审稿](spec-v1.3-proposal.md) 尚未生效。§06 拟新增 record_handoff 与 get_work_state，并为 compile_context 增加 task 和 include_work_state。Hook 默认关闭，必须先核验客户端契约和本机项目绑定。当前版本仅支持下列四个工具。
+> [V1.3](spec-v1.3-proposal.md) 已采纳，以下内容待 M1.7 实现。§06 将新增 record_handoff 与 get_work_state，并为 compile_context 增加 task 和 include_work_state。Hook 默认关闭，必须先核验客户端契约和本机项目绑定。当前版本仅支持下列四个工具。
 
 Phase 5 实现了进程启动时硬绑定单一 Vault 的 FastMCP stdio 服务（`cw serve-mcp`）和四个 MCP Tools，与 CLI 共用同一套权限、索引、解析与编译核心，完成 Context Workbench MVP 全部工程闭环。
 

@@ -15,7 +15,7 @@ import yaml
 from pydantic import ValidationError
 
 from .database import database
-from .exceptions import VaultAccessError, WorkbenchError
+from .exceptions import UnsupportedFormatError, VaultAccessError, WorkbenchError
 from .models import (
     FOLDERS,
     AssetType,
@@ -110,6 +110,8 @@ def asset_files(binding: Binding, owner: str) -> Iterator[tuple[Path, str, str]]
 def parse(path: Path, raw: bytes, kind: str) -> tuple[Reusable, str]:
     try:
         asset, body = load_asset(path, raw)
+    except UnsupportedFormatError as exc:
+        raise UnsupportedFormatError(f"{path.name}: {exc}") from exc
     except ValidationError as exc:
         field = ".".join(map(str, exc.errors()[0]["loc"]))
         raise WorkbenchError(f"{path.name}: invalid {kind} field: {field}") from exc
@@ -154,6 +156,20 @@ def validate_recipe(
             raise VaultAccessError("Recipe document missing or denied")
 
 
+def history_link_error(
+    history: HistoryAsset, target: tuple[str, str | None] | None
+) -> str | None:
+    """Same predecessor contract for in-memory diagnostics and indexed assets."""
+    if target is None:
+        return "history_previous_missing"
+    kind, project = target
+    if kind != "history":
+        return "history_previous_invalid_type"
+    if project != history.project:
+        return "history_previous_project_mismatch"
+    return None
+
+
 def validate_history_links(
     db: sqlite3.Connection, binding: Binding, histories: list[HistoryAsset]
 ) -> None:
@@ -161,11 +177,11 @@ def validate_history_links(
         if history.previous_snapshot_id is None:
             continue
         row = db.execute(
-            """SELECT project FROM assets_meta
-            WHERE vault=? AND id=? AND type='history'""",
+            """SELECT type, project FROM assets_meta
+            WHERE vault=? AND id=?""",
             (binding.vault, history.previous_snapshot_id),
         ).fetchone()
-        if not row or row["project"] != history.project:
+        if history_link_error(history, (row["type"], row["project"]) if row else None):
             raise WorkbenchError(
                 f"History '{history.id}' references invalid previous_snapshot_id "
                 f"'{history.previous_snapshot_id}' for project '{history.project}'"

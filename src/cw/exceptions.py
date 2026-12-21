@@ -6,6 +6,10 @@ class VaultAccessError(WorkbenchError):
     """A denied path, binding or source reference."""
 
 
+class UnsupportedFormatError(WorkbenchError):
+    """A file declares a format_version this cw build cannot read safely."""
+
+
 class RemotePolicyError(VaultAccessError):
     """A denied or unconfirmed remote LLM call."""
 

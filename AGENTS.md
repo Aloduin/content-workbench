@@ -4,14 +4,12 @@
 
 ## 1. 事实源与开工检查
 
-- **提案边界**：[V1.3 评审稿](docs/spec-v1.3-proposal.md) 尚未采纳，不授予实现或写入权限。正式采纳时须经人类确认并同步修订本文件、README 与架构文档，明确会话导入允许的独占新建范围。此前继续遵守下方只读约束。
-
-- **权威规范**：[README.md](README.md)、[V1.1 基线](docs/spec-v1.1.txt)（只读原文，禁止修改）、已采纳的 [V1.2 修订](docs/spec-v1.2-proposal.md)、[架构设计](docs/architecture.md)。发现冲突先报告条款与最小修订建议；严禁超出 V1.1 第 10 节 MVP 红线。
+- **权威规范**：[README.md](README.md)、[V1.1 基线](docs/spec-v1.1.txt)（只读原文，禁止修改）、已采纳的 [V1.2 修订](docs/spec-v1.2-proposal.md) 与 [V1.3 修订](docs/spec-v1.3-proposal.md)（2026-12-21 经人类确认采纳）、[架构设计](docs/architecture.md)。V1.3 按 M1.1–M1.8 分阶段实现，每个阶段独立分支与 PR，未合入阶段的命令不属于现行行为。发现冲突先报告条款与最小修订建议；严禁超出 V1.1 第 10 节 MVP 红线。
 - **开工必查**：先运行 `git status --short --branch` 与 `git diff`，确认基线并保留他人未提交改动；明确本次可写范围与验收标准。
 
 ## 2. 项目硬红线（不可违背）
 
-- **数据与权限（Fail-Closed）**：`sources/` 严格只读；所有读、搜、缓存与写操作必须复核 Vault/Scope 与真实路径（拒越界、符号链接、目录联接、多硬链接）；MCP 启动时硬绑定 Vault 且禁止参数切换。
+- **数据与权限（Fail-Closed）**：`sources/` 严格只读，**唯一例外**是 `cw import-session`（M1.5）：仅可在 `sources/<绑定 Vault>/conversations/` 下独占新建脱敏快照，不得修改、移动或删除任何已有文件，不得写入 shared Scope 或其他 Vault，且不得经 MCP 暴露。索引、缓存、编译、蒸馏一律不得写 `sources/`。V1.3 新增的本地写入面仅限 `state/<vault>/`（交接单，独占新建不覆盖）与 `operations/<vault>/`（审批恢复记录），前者随 Vault 同步，后者仅限本地，不进 Git、索引或上下文。`cw doctor` 必须无副作用：只读连接、不联网、不创建文件。所有读、搜、缓存与写操作必须复核 Vault/Scope 与真实路径（拒越界、符号链接、目录联接、多硬链接）；MCP 启动时硬绑定 Vault 且禁止参数切换。
 - **人工审核与隐私**：AI 生成资产一律写入 `status: draft`，禁止自动发布 `verified`/`active`；远程 LLM 须经 Vault 策略与显式确认，本地失败绝不静默回退云端。
 - **架构与测试**：Python 3.11+、uv、Pydantic v2（边界校验）、UTF-8、`pathlib`；CLI 与 MCP 共用业务逻辑；测试仅用临时 `CW_HOME`、合成文档和模拟 Provider，严禁提交真实资料、索引、上下文包、密钥或 `.env`。
 - **代码质量**：先写 Schema/权限测试再接模型，修 Bug 先补回归测试；新增依赖须符合 V1.1 第 10 节并同步更新 `uv.lock`；禁止靠删断言或无故跳过测试来过检。

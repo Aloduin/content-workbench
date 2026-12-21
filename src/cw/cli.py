@@ -7,7 +7,16 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from . import cache, compiler, distiller, indexer, manifest, mcp_server, skill_eval
+from . import (
+    cache,
+    compiler,
+    distiller,
+    indexer,
+    manifest,
+    mcp_server,
+    skill_eval,
+)
+from . import doctor as diagnostics
 from .config import bind, initialize, workspace
 from .exceptions import WorkbenchError
 from .llm import RemoteDisclosure
@@ -73,6 +82,32 @@ def index(
         typer.echo(json.dumps(result, ensure_ascii=False))
     except (WorkbenchError, OSError, sqlite3.Error) as exc:
         fail(exc)
+
+
+@app.command()
+def doctor(
+    home: Home = None,
+    vault: Vault = None,
+    *,
+    as_json: Annotated[bool, typer.Option("--json", help="Print JSON.")] = False,
+) -> None:
+    """Read-only health check. Exit 0 pass/warnings, 1 data errors, 2 usage."""
+    try:
+        binding = bind(workspace(home), vault)
+    except (WorkbenchError, OSError) as exc:
+        typer.echo(f"{type(exc).__name__}: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    try:
+        findings = diagnostics.diagnose(binding)
+    except (WorkbenchError, OSError, sqlite3.Error) as exc:
+        # Unauthorized or unreadable data stops the run; it is never a warning.
+        fail(exc)
+    if as_json:
+        typer.echo(diagnostics.render(findings))
+    else:
+        for item in findings:
+            typer.echo(f"[{item.severity.upper()}] {item.code}: {item.message}")
+    raise typer.Exit(diagnostics.exit_code(findings))
 
 
 @app.command()

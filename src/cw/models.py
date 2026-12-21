@@ -12,8 +12,11 @@ from pydantic import (
     Field,
     StrictBool,
     TypeAdapter,
+    field_validator,
     model_validator,
 )
+
+from .formats import check_format_version
 
 Scope = Literal["personal", "work", "shared"]
 AssetType = Literal["skill", "history", "background", "recipe"]
@@ -30,6 +33,7 @@ UUIDText = Annotated[
 Provenance = Literal["private_retained", "shared_source"]
 Priority = Literal["normal", "high"]
 Text = Annotated[str, Field(min_length=1, pattern=r"\S")]
+FormatVersion = Annotated[int, Field(strict=True, ge=1)]
 FOLDERS = {
     "skills": "skill",
     "histories": "history",
@@ -83,8 +87,17 @@ class Task(Schema):
 
 
 class Asset(Schema):
+    format_version: FormatVersion | None = None
     id: Identifier
     tags: list[str] = Field(default_factory=list)
+
+    @field_validator("format_version")
+    @classmethod
+    def version_when_present(cls, value: int | None) -> int:
+        # Pydantic skips this validator for an omitted default.
+        if value is None:
+            raise ValueError("format_version must be a positive integer")
+        return value
 
 
 class Card(Asset):
@@ -263,7 +276,12 @@ def load_asset(path: Path, raw: bytes) -> tuple[Reusable, str]:
         header, body = match.groups()
     else:
         header, body = text, ""
-    asset = adapter.validate_python(parse_yaml(header))
+    data = parse_yaml(header)
+    if isinstance(data, dict) and "format_version" in data:
+        # Gate before schema validation: a newer file may carry fields this build
+        # does not know, which extra="forbid" would otherwise report vaguely.
+        check_format_version(data.get("type"), data["format_version"])
+    asset = adapter.validate_python(data)
     if isinstance(asset, SkillAsset):
         headings = {
             s.strip() for s in re.findall(r"^##[ \t]+(.+)$", body, re.MULTILINE)
