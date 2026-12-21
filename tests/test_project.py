@@ -9,6 +9,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+import typer.main
 import yaml
 from mcp.server.fastmcp.exceptions import ToolError
 from typer.testing import CliRunner
@@ -734,8 +735,11 @@ def test_mcp_task_cannot_choose_another_project_or_vault(workspace, repo):
 
 
 def test_serve_mcp_command_accepts_project_dir():
-    result = runner.invoke(app, ["serve-mcp", "--help"])
-    assert "--project-dir" in result.output
+    # Inspect the parameter definitions: rendered help carries ANSI codes on CI.
+    command = typer.main.get_command(app).commands["serve-mcp"]
+    options = {opt for param in command.params for opt in param.opts}
+    assert "--project-dir" in options
+    assert not {"--task", "--path", "--directory"} & options
 
 
 # --- doctor -------------------------------------------------------------------------
