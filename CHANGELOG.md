@@ -6,6 +6,12 @@
 
 ### 新增功能
 
+- **M1.3 · 项目声明与逻辑任务**（V1.3 §03）
+  - 新增仓库声明文件 `.cw/project.yaml`（`format_version`、`vault`、`project`、可选 `default_recipe`）。按不可信输入处理：只接受 4 KiB 以内的普通文件，拒绝符号链接、目录联接和多硬链接，严格校验并拒绝重复键与未知字段，`vault` 只用于与启动绑定核对，`default_recipe` 只能是绑定 Vault 内的裸 ID。从 `--project-dir`（缺省为当前目录）向上查找到 Git 仓库根为止，不在仓库中时只检查该目录，每次调用重新读取。
+  - 新增逻辑任务：显式 `task` 优先，否则以参数列表（不经 Shell）执行 `git rev-parse --abbrev-ref HEAD` 取分支名。detached HEAD、未提交、非 Git 目录和 Git 不可用时无默认任务。显式空值或非法值（绝对路径、空段、点段、反斜杠、控制与不可见字符、百分号编码）直接报错，不回退。`task_key` 为 `project/task`。目录名用的 slug 加短哈希已提供，供 M1.4 使用。
+  - `compile_context`、`cw compose` 与 MCP 共用同一降级矩阵：无声明时照常编译并记录 `no_project`；有声明但无任务记录 `no_task_key`；声明无效或 Vault 不符时拒绝编译；未指定 Recipe 时采用 `default_recipe`，显式参数优先。Debugger 新增 `project` 字段（项目、`task_key`、来源、诊断，不含路径）。M1.3 的 `task` 不改变上下文包内容，交接单随 M1.4 注入。
+  - 新增参数：`cw compose --project-dir/--task-name`、`cw serve-mcp --project-dir`、`cw doctor --project-dir`、MCP `compile_context` 的 `task`。`cw doctor` 检查声明有效性、Vault 是否一致、项目在本 Vault 是否有 `active` 资产及 `default_recipe` 是否可用。
+
 - **M1.2 · 人工审核 `cw review`**（V1.3 §02）
   - 新增 `cw review list|show|approve|reject`。approve/reject 只在真实终端运行，输入草稿 ID 确认，无 `--yes`，不经 MCP 暴露。Background、Skill 只改顶层 `status`，History 一次完成「旧快照归档、新快照发布、草稿移除、Recipe 引用替换」，Recipe 只替换匹配的标量并保留注释、引号与换行。
   - Skill 发布需现场通过静态检查，并按 Vault、ID、版本、内容哈希及可用的默认或显式测试集哈希匹配测试报告：`failed` 阻止发布，`stale` 与 `missing` 需再次确认，损坏报告报错。
@@ -14,7 +20,7 @@
 - **M1.1 · 文件格式版本与只读体检**（V1.3 §01）
   - Background、History、Skill、Recipe 支持可选的顶层 `format_version`，缺省视为 `1`，既有文件无需改写。读取时先于 Schema 校验核对版本，高于支持范围时 `cw index` 中止并回滚、编译拒绝该资产，并提示升级 cw（新增 `UnsupportedFormatError`）。
   - 新增只读命令 `cw doctor --vault <vault> [--json]`：检查格式版本、格式错误资产、重复 ID、同项目多个 `active` History、Recipe 引用、索引存在性与结构版本、索引是否过期、未完成的审批记录、离线词表及数据工作区的 Git 忽略规则。使用只读 SQLite 连接，不联网、不创建或修复任何文件。退出码 0 通过或仅警告，1 数据错误，2 用法或配置错误。
-  - `--project-dir`、`.cw/project.yaml`、交接单与会话快照检查随 M1.3–M1.5 加入。
+  - `--project-dir`、`.cw/project.yaml` 检查已随 M1.3 加入，交接单与会话快照检查随 M1.4–M1.5 加入。
 
 ### 修复
 
@@ -23,6 +29,7 @@
 
 ### 兼容性
 
+- M1.3：`cw compose` 与 `cw doctor` 缺省以当前目录查找 `.cw/project.yaml`，未放置该文件的仓库行为不变；放置了无效声明或 Vault 不符的声明时，编译被拒绝。V1.3 §03 把 compose 的逻辑任务参数写作 `--task`，与既有的任务描述 `--task` 冲突，实现采用 `--task-name`，`--task` 保持原义。
 - 新增 `format_version` 字段后，v0.1.0 的旧版 cw 会拒绝显式写入该字段的文件。现有资产默认不写该字段，不受影响。索引结构版本保持 `2`，无需重建。
 
 ### 文档

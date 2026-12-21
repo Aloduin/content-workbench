@@ -10,6 +10,10 @@ class UnsupportedFormatError(WorkbenchError):
     """A file declares a format_version this cw build cannot read safely."""
 
 
+class ProjectError(WorkbenchError):
+    """An invalid project declaration, task name, or a Vault mismatch."""
+
+
 class ReviewError(WorkbenchError):
     """A review request that is not allowed or whose inputs changed."""
 

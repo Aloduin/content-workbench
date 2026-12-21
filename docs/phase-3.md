@@ -1,6 +1,6 @@
 # Phase 3 L1 + L2 编译器、文档解析与按需读取
 
-> [V1.3](spec-v1.3-proposal.md) 已采纳，以下内容待 M1.3 / M1.4 实现，当前编译尚无工作状态区块。§03–04 将按显式任务或 Git 分支选择交接单，在参考资料与当前任务之间插入未审核工作状态。单份写入上限与整层编译上限分别计算，均不得挤占必需内容。
+> [V1.3](spec-v1.3-proposal.md) 已采纳。项目声明与逻辑任务（M1.3）已实现，见 §5；工作状态区块待 M1.4 实现，当前编译尚无该区块。§03–04 将按显式任务或 Git 分支选择交接单，在参考资料与当前任务之间插入未审核工作状态。单份写入上限与整层编译上限分别计算，均不得挤占必需内容。
 
 Phase 3 在 Phase 1–2 基线上新增了统一 Token 估算器、四种原始文档解析器、L2 Manifest 缓存与 `read_doc` 按需读取、安全 XML 渲染器，以及完整的 L1 + L2 Context Compiler（`cw compose` 与 `cw read-doc`）。
 
@@ -48,3 +48,33 @@ uv run cw compose --vault work --recipe recipe-tech-solution --task "评审方�
 - **结构化历史渲染**：`<history_decisions>` 仅渲染 `active` 决策、`open`/`in_progress`/`blocked` 任务和 `open_questions`，`superseded` 决策与 `done` 任务写入 `debugger.excluded`。
 - **V1.2 Token 预算**：总预算 `total` 包含固定开销 `F = sum(max(reserve, actual))`，各层上限独立生效；必需项超限抛 `TokenBudgetError`；可选项按 `high` 优先、同级先 L1 后 L2、再按声明顺序整项装载（不截断资产）；最终整包渲染后再次估算，超限时逆序弹出可选项。
 - **固定渲染顺序与安全转义**：所有动态内容经统一 XML 转义，`<security_notice type="package_level_trust_notice">` 位于首位，`<methodology_skills priority="strict_follow">` 始终位于正文最后。编译产物不可变保存于 `packages/<vault>/<package_id>.md`。
+
+## 5. 项目声明与逻辑任务（M1.3）
+
+在仓库根目录放置 `.cw/project.yaml`（随仓库提交，不含路径或密钥）：
+
+```yaml
+format_version: 1
+vault: work                  # 只用于与启动绑定核对，不授予权限
+project: context-workbench   # 与资产 Frontmatter 的 project 一致，不含斜杠
+default_recipe: recipe-cw-dev   # 可选，裸 ID，只在绑定 Vault 解析
+```
+
+```powershell
+# 缺省从当前目录向上查找到 Git 仓库根；不在仓库中时只检查该目录
+uv run cw compose --vault work --task "继续上次的任务"
+# 指定查找目录与逻辑任务名（缺省取当前 Git 分支）
+uv run cw compose --vault work --task "继续上次的任务" --project-dir ../repo --task-name feat/CW-012-review
+```
+
+注意：`--task` 仍是当前任务描述，逻辑任务名用 `--task-name`（V1.3 草案中的 `--task` 与既有参数冲突）。
+
+| 环境 | 行为 |
+| --- | --- |
+| 声明合法、任务可解析 | 未指定 `--recipe` 时用 `default_recipe`；Debugger 的 `project` 记录 `task_key` 与来源（`explicit` 或 `branch`） |
+| 无声明 | 照常编译，不使用项目默认值，记录 `no_project` |
+| 有声明、无任务（detached HEAD、无提交、非 Git、Git 不可用） | 仍可用 `default_recipe`，记录 `no_task_key`，可用 `--task-name` 显式指定 |
+| 声明无效，或 `vault` 与 `--vault` 不符 | 拒绝编译，不会切换 Vault |
+| 显式任务名为空或非法 | 报错，不回退到分支名 |
+
+任务名规则：非空且无首尾空白，不超过 200 字符，各段不得为空、`.` 或 `..`，禁止绝对路径、反斜杠、控制和不可见字符及 `%XX` 编码。`task_key` 为 `project/task`，项目由声明决定，调用方不能指定其他项目。M1.3 中任务只影响 Debugger 记录，不改变上下文包内容，交接单随 M1.4 注入。

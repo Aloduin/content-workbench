@@ -33,6 +33,7 @@ from .models import (
     load_asset,
 )
 from .operations import stable_vault
+from .project import ProjectContext, resolve, validate_task_name
 from .renderer import (
     escape_xml_text,
     render_background_item,
@@ -61,6 +62,10 @@ class CompileRequest(BaseModel):
     add_l2_doc_ids: list[Identifier] = Field(default_factory=list)
     l3_mode: Literal["off", "auto", "force"] | None = None
     token_budget: int | None = Field(default=None, gt=0)
+    # V1.3 §03: where to look for .cw/project.yaml, and the logical task name. Callers
+    # that pass no project_dir get the pre-V1.3 behaviour (no repository lookup).
+    project_dir: Path | None = None
+    task: str | None = None
 
 
 class DebuggerItem(BaseModel):
@@ -93,6 +98,7 @@ class DebuggerReport(BaseModel):
     cache: dict[str, object]
     versions: dict[str, object]
     warnings: list[str]
+    project: dict[str, object] = Field(default_factory=dict)
 
 
 class CompileResult(BaseModel):
@@ -328,16 +334,28 @@ def compile_context(
     l3_result: L3DigestResult | None = None
     l3_manifests: list[DocumentManifest] = []
 
+    # V1.3 §03: an invalid declaration or Vault mismatch rejects before anything is read.
+    project_ctx: ProjectContext | None = None
+    recipe_id = request.recipe_id
+    recipe_from_project = False
+    if request.project_dir is not None:
+        project_ctx = resolve(binding.vault, request.project_dir, request.task)
+        if recipe_id is None and project_ctx.default_recipe is not None:
+            recipe_id = project_ctx.default_recipe
+            recipe_from_project = True
+    elif request.task is not None:
+        validate_task_name(request.task)
+
     with stable_vault(binding), database(binding.home) as db:
         # Step 1: Load optional Recipe and determine effective target / route / budget.
         recipe: RecipeAsset | None = None
         recipe_hash: str | None = None
-        if request.recipe_id is not None:
+        if recipe_id is not None:
             _, recipe_rel, recipe_raw, loaded_recipe, _ = _load_asset_from_db(
-                db, binding, binding.vault, request.recipe_id, "recipe"
+                db, binding, binding.vault, recipe_id, "recipe"
             )
             if not isinstance(loaded_recipe, RecipeAsset):
-                raise WorkbenchError(f"Asset '{request.recipe_id}' is not a recipe")
+                raise WorkbenchError(f"Asset '{recipe_id}' is not a recipe")
             if loaded_recipe.status != "active":
                 raise WorkbenchError(
                     f"Recipe '{loaded_recipe.id}' must have status 'active' "
@@ -966,6 +984,11 @@ def compile_context(
         cache=cache_info,
         versions=versions_info,
         warnings=warnings,
+        project=(
+            project_ctx.report(recipe_applied=recipe_from_project)
+            if project_ctx is not None
+            else {}
+        ),
     )
 
     compiled_at = datetime.now(UTC).isoformat()

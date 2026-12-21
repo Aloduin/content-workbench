@@ -11,16 +11,23 @@ import os
 import sqlite3
 import subprocess
 from collections import Counter, defaultdict
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import Literal
 
 from . import __version__
 from .database import INDEX_VERSION, open_readonly
-from .exceptions import UnsupportedFormatError, VaultAccessError, WorkbenchError
+from .exceptions import (
+    ProjectError,
+    UnsupportedFormatError,
+    VaultAccessError,
+    WorkbenchError,
+)
 from .formats import effective_version
 from .indexer import asset_files, digest, history_link_error, parse, sources
-from .models import FOLDERS, HistoryAsset, RecipeAsset
+from .models import FOLDERS, BackgroundAsset, HistoryAsset, RecipeAsset
 from .operations import describe_pending
+from .project import resolve
 from .tokenizer import DEFAULT_TOKENIZER_ID, check_tokenizer_offline
 from .vault import Binding, checked_path
 
@@ -38,6 +45,14 @@ TRACKED_PATHS = (
     "index",
     "packages/{vault}",
 )
+
+
+@dataclass
+class Inventory:
+    """What the asset scan learned about the bound Vault, for later checks."""
+
+    active_projects: set[str] = field(default_factory=set)
+    active_recipes: set[str] = field(default_factory=set)
 
 
 @dataclass(frozen=True)
@@ -60,22 +75,27 @@ def render(findings: list[Finding]) -> str:
     )
 
 
-def diagnose(binding: Binding) -> list[Finding]:
+def diagnose(binding: Binding, project_dir: Path | None = None) -> list[Finding]:
     findings: list[Finding] = []
 
     def add(severity: Severity, code: str, message: str) -> None:
         findings.append(Finding(severity, code, message))
 
     add("info", "versions", f"cw {__version__}; index structure {INDEX_VERSION}")
-    scanned = _check_assets(binding, add)
+    inventory = Inventory()
+    scanned = _check_assets(binding, add, inventory)
     _check_index(binding, scanned, add)
     _check_operations(binding, add)
+    if project_dir is not None:
+        _check_project(binding, project_dir, inventory, add)
     _check_tokenizer(add)
     _check_git_hygiene(binding, add)
     return findings
 
 
-def _check_assets(binding: Binding, add) -> dict[str, str] | None:
+def _check_assets(
+    binding: Binding, add, inventory: Inventory | None = None
+) -> dict[str, str] | None:
     """Scan authorized assets. Returns rel_path -> hash, or None if any file failed."""
     owners = [binding.vault] + (["shared"] if binding.shared_skills else [])
     hashes: dict[str, str] = {}
@@ -124,6 +144,14 @@ def _check_assets(binding: Binding, add) -> dict[str, str] | None:
                 )
             seen[asset.id] = relative
             known[owner, asset.id] = (asset.type, getattr(asset, "project", None))
+            if inventory is not None and owner == binding.vault:
+                if isinstance(asset, RecipeAsset) and asset.status == "active":
+                    inventory.active_recipes.add(asset.id)
+                elif (
+                    isinstance(asset, BackgroundAsset | HistoryAsset)
+                    and asset.status == "active"
+                ):
+                    inventory.active_projects.add(asset.project)
             if isinstance(asset, RecipeAsset):
                 recipes.append((owner, asset))
             elif isinstance(asset, HistoryAsset):
@@ -132,6 +160,55 @@ def _check_assets(binding: Binding, add) -> dict[str, str] | None:
     add("info", "format_versions", f"asset format versions: {summary}")
     check_asset_graph(binding, known, histories, recipes, add)
     return hashes if clean else None
+
+
+def _check_project(
+    binding: Binding, project_dir: Path, inventory: Inventory, add
+) -> None:
+    """Validate the repository declaration against this Vault (read-only)."""
+    try:
+        context = resolve(binding.vault, project_dir)
+    except ProjectError as exc:
+        code = (
+            "project_vault_mismatch"
+            if "is bound to" in str(exc)
+            else "project_declaration_invalid"
+        )
+        add("error", code, str(exc))
+        return
+    declaration = context.declaration
+    if declaration is None:
+        add(
+            "info",
+            "project_declaration",
+            "no .cw/project.yaml found from the project directory",
+        )
+        return
+    task = context.task
+    add(
+        "info",
+        "project_declaration",
+        f"project '{declaration.project}', "
+        + (
+            f"task_key '{task.task_key}' ({task.source})"
+            if task is not None and task.task_key
+            else "no default task (use an explicit task)"
+        ),
+    )
+    if declaration.project not in inventory.active_projects:
+        add(
+            "warning",
+            "project_no_active_assets",
+            f"project '{declaration.project}' has no active Background or History "
+            f"in vault '{binding.vault}'",
+        )
+    recipe = declaration.default_recipe
+    if recipe is not None and recipe not in inventory.active_recipes:
+        add(
+            "error",
+            "default_recipe_unusable",
+            f"default_recipe '{recipe}' is not an active recipe in vault '{binding.vault}'",
+        )
 
 
 def check_asset_graph(

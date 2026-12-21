@@ -79,6 +79,7 @@ flowchart TD
 | `compiler.py` | 解析 Recipe，选择资产，调度 L2 或 L3，汇总 Debugger | CLI 和 MCP 共用同一个编译过程 |
 | `tokenizer.py`、`renderer.py` | 估算 Token、转义动态文本、按协议渲染正文 | 默认 cl100k_base，最终整包复核 |
 | `review.py`、`operations.py`、`yamledit.py` | 草稿审批、互斥锁与恢复记录、保留原文的 YAML 标量替换 | 仅 CLI 提供，要求真实终端，MCP 不导入。确认先于写入，写前复核全部输入 |
+| `project.py` | 读取 `.cw/project.yaml`、解析逻辑任务与 `task_key`、生成目录 slug | 声明按不可信输入处理，不授予权限，`vault` 与绑定不符时拒绝。只读，仅以参数列表调用 `git rev-parse` |
 | `formats.py`、`doctor.py` | 声明各类文件支持的 `format_version` 区间，执行只读体检 | 高于上限 fail-closed 并提示升级。体检用只读连接，不联网、不建文件、不修复 |
 
 入口依赖业务模块，业务模块依赖模型、权限和存储接口。底层模块不反向调用 CLI，也不读取客户端传入的 Vault。核心调用形式为 `compile_context(binding, request) -> CompileResult`，binding 由进程内部创建，独立于可序列化的 CompileRequest。

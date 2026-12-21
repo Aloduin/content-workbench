@@ -314,7 +314,7 @@ Hook 授权默认关闭。用户在仓库外的本机配置中绑定工具、Vau
 | --- | --- |
 | M1.1（已实现） | 格式版本与 doctor。无副作用检查，后续阶段同步扩充诊断。`--project-dir`、`.cw/project.yaml` 检查随 M1.3 加入，交接单统计随 M1.4 加入，会话快照相关检查随 M1.5 加入 |
 | M1.2（已实现） | review。并发审批、审批取消、中断与恢复通过。恢复为手工流程（见 [Phase 2](phase-2.md)），doctor 逐步骤标注 original / planned / unexpected |
-| M1.3 | 项目声明和逻辑任务。覆盖分支切换和降级矩阵 |
+| M1.3（已实现） | 项目声明和逻辑任务。覆盖分支切换和降级矩阵。compose 的逻辑任务参数因 `--task` 已是任务描述而实现为 `--task-name` |
 | M1.4 | 完整交接快照、共用脱敏器、并发检测、编译预算与渲染 |
 | M1.5 | 会话适配、来源授权、去重、索引失败重试 |
 | M1.6 | state promote 与 handoff from-session。验证幂等、候选审核与来源绑定 |
@@ -329,7 +329,7 @@ Hook 授权默认关闭。用户在仓库外的本机配置中绑定工具、Vau
 - **配置**：settings.yaml 可选 work_state（见 §04）和 redaction.extra_patterns。Hook 的本机授权单独保存，不能从项目仓库或同步配置继承。
 - **上下文包**：新增 `work_state` 区块与对应元数据，`compiler_version` 与 `output_schema_version` 递增，旧 L3 缓存按指纹规则自然失效。
 - **MCP**：新增两个工具，compile_context 新增 task 与 include_work_state。无声明时保留原编译行为；存在非法声明或 Vault 不符时拒绝项目相关调用。
-- **CLI**：新增 review、doctor、import-session、state promote、handoff from-session、client-config。serve-mcp 新增 --project-dir，compose 新增 --project-dir、--task、--work-state on|off。MCP 每次请求解析任务，不在进程启动时锁定分支。
+- **CLI**：新增 review、doctor、import-session、state promote、handoff from-session、client-config。serve-mcp 新增 --project-dir，compose 新增 --project-dir、--task-name（既有的 --task 仍是任务描述）、--work-state on|off。MCP 每次请求解析任务，不在进程启动时锁定分支。
 - **依赖**：不新增第三方依赖。git 通过子进程调用，不可用时退化为显式 `task`。
 - **采纳闸门**：已于 2026-12-21 完成。README、AGENTS.md、架构文档与各 Phase 文档已同步，§05 唯一写入例外已写入开发约束。该例外只在 M1.5 的 `cw import-session` 实现合入后才可使用，此前所有入口仍对 `sources/` 严格只读。各实现 PR 再把对应 Phase 的预告改为实际用法并更新 CHANGELOG。
 
