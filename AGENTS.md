@@ -4,6 +4,8 @@
 
 ## 1. 事实源与开工检查
 
+- **提案边界**：[V1.3 评审稿](docs/spec-v1.3-proposal.md) 尚未采纳，不授予实现或写入权限。正式采纳时须经人类确认并同步修订本文件、README 与架构文档，明确会话导入允许的独占新建范围。此前继续遵守下方只读约束。
+
 - **权威规范**：[README.md](README.md)、[V1.1 基线](docs/spec-v1.1.txt)（只读原文，禁止修改）、已采纳的 [V1.2 修订](docs/spec-v1.2-proposal.md)、[架构设计](docs/architecture.md)。发现冲突先报告条款与最小修订建议；严禁超出 V1.1 第 10 节 MVP 红线。
 - **开工必查**：先运行 `git status --short --branch` 与 `git diff`，确认基线并保留他人未提交改动；明确本次可写范围与验收标准。
 

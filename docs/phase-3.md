@@ -1,5 +1,7 @@
 # Phase 3 L1 + L2 编译器、文档解析与按需读取
 
+> [V1.3 评审稿](spec-v1.3-proposal.md) 尚未生效。§03–04 拟按显式任务或 Git 分支选择交接单，在参考资料与当前任务之间插入未审核工作状态。单份写入上限与整层编译上限分别计算，均不得挤占必需内容。
+
 Phase 3 在 Phase 1–2 基线上新增了统一 Token 估算器、四种原始文档解析器、L2 Manifest 缓存与 `read_doc` 按需读取、安全 XML 渲染器，以及完整的 L1 + L2 Context Compiler（`cw compose` 与 `cw read-doc`）。
 
 ## 1. 四种文档解析与 L2 Manifest 缓存
