@@ -12,6 +12,7 @@ from pydantic import (
     Field,
     StrictBool,
     TypeAdapter,
+    field_validator,
     model_validator,
 )
 
@@ -89,6 +90,14 @@ class Asset(Schema):
     format_version: FormatVersion | None = None
     id: Identifier
     tags: list[str] = Field(default_factory=list)
+
+    @field_validator("format_version")
+    @classmethod
+    def version_when_present(cls, value: int | None) -> int:
+        # Pydantic skips this validator for an omitted default.
+        if value is None:
+            raise ValueError("format_version must be a positive integer")
+        return value
 
 
 class Card(Asset):

@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import socket
+import sqlite3
 import subprocess
 import tempfile
 from pathlib import Path
@@ -153,6 +154,54 @@ def test_missing_index_exit_one_and_is_not_created(home):
     assert not (home / "index/context.db").exists()
 
 
+def test_checkpointed_wal_does_not_create_sidecars(home):
+    db = sqlite3.connect(home / "index/context.db")
+    try:
+        assert db.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+    finally:
+        db.close()
+    before = snapshot(home)
+    result, payload = doctor()
+    assert snapshot(home) == before
+    assert result.exit_code == 0, payload
+
+
+def test_pending_wal_cannot_be_ignored(home):
+    db = sqlite3.connect(home / "index/context.db")
+    try:
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("PRAGMA user_version=999")
+        db.commit()
+        assert (home / "index/context.db-wal").stat().st_size > 0
+        before = snapshot(home)
+        result, payload = doctor()
+        assert snapshot(home) == before
+        assert result.exit_code == 1
+        assert "index_unreadable" in codes(payload, "error")
+    finally:
+        db.close()
+
+
+@pytest.mark.parametrize("condition", ["missing", "corrupt", "disabled"])
+def test_warm_encoding_never_masks_unavailable_disk_cache(home, monkeypatch, condition):
+    assert "cl100k_base" in tiktoken.registry.ENCODINGS
+    cache = home / "cache"
+    cache.mkdir()
+    if condition == "corrupt":
+        name = hashlib.sha1(
+            b"https://openaipublic.blob.core.windows.net/encodings/cl100k_base.tiktoken"
+        ).hexdigest()
+        (cache / name).write_bytes(b"invalid")
+    monkeypatch.setenv(
+        "TIKTOKEN_CACHE_DIR", "" if condition == "disabled" else str(cache)
+    )
+    before = snapshot(home)
+    result, payload = doctor()
+    assert snapshot(home) == before
+    assert result.exit_code == 1
+    assert "tokenizer_unavailable" in codes(payload, "error")
+
+
 def test_missing_vocabulary_exit_one(home, monkeypatch, tmp_path_factory):
     empty = tmp_path_factory.mktemp("empty-cache")
     monkeypatch.setenv("TIKTOKEN_CACHE_DIR", str(empty))
@@ -242,6 +291,47 @@ def test_recipe_with_existing_references_passes(home):
     index(bind(home, "work"))
     result, payload = doctor()
     assert result.exit_code == 0, payload
+
+
+def test_recipe_history_in_skill_slot(home):
+    write(home, "vaults/work/histories/h.md", history("h"))
+    write(home, "vaults/work/recipes/r.yaml", recipe(None, "h"))
+    result, payload = doctor()
+    assert result.exit_code == 1
+    assert "recipe_asset_type_mismatch" in codes(payload, "error")
+
+
+@pytest.mark.parametrize(
+    ("target", "expected"),
+    [
+        ("absent", "history_previous_missing"),
+        ("skill", "history_previous_invalid_type"),
+        ("other", "history_previous_project_mismatch"),
+        ("archived", None),
+    ],
+)
+def test_history_previous_reference(home, target, expected):
+    write(
+        home,
+        "vaults/work/histories/h.md",
+        {**history("h"), "previous_snapshot_id": "old"},
+    )
+    if target == "skill":
+        write(home, "vaults/work/skills/old.md", skill("old"), SKILL_BODY)
+    elif target == "absent":
+        write(home, "vaults/personal/histories/old.md", history("old"))
+    else:
+        write(
+            home,
+            "vaults/work/histories/old.md",
+            history("old", "archived", "other" if target == "other" else "demo"),
+        )
+    result, payload = doctor()
+    if expected:
+        assert result.exit_code == 1
+        assert expected in codes(payload, "error")
+    else:
+        assert result.exit_code == 0, payload
 
 
 def test_recipe_cannot_reference_other_vault(home):

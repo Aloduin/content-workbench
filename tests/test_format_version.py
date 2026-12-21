@@ -69,6 +69,20 @@ def test_malformed_version_is_rejected(bad):
         check_format_version("skill", bad)
 
 
+@pytest.mark.parametrize("value", ["null", "~", ""])
+def test_explicit_null_is_not_an_omitted_version(tmp_path, value):
+    raw = (
+        "---\nformat_version: "
+        + value
+        + "\n"
+        + yaml.safe_dump(skill())
+        + "---\n"
+        + SKILL_BODY
+    ).encode()
+    with pytest.raises(ValueError, match="format_version"):
+        load_asset(tmp_path / "s.md", raw)
+
+
 def test_explicit_version_one_loads_and_round_trips(tmp_path):
     raw = (
         "---\n" + yaml.safe_dump(skill(format_version=1)) + "---\n" + SKILL_BODY

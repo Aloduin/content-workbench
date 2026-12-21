@@ -18,8 +18,8 @@ from . import __version__
 from .database import INDEX_VERSION, open_readonly
 from .exceptions import UnsupportedFormatError, VaultAccessError, WorkbenchError
 from .formats import effective_version
-from .indexer import asset_files, digest, parse, sources
-from .models import HistoryAsset, RecipeAsset
+from .indexer import asset_files, digest, history_link_error, parse, sources
+from .models import FOLDERS, HistoryAsset, RecipeAsset
 from .tokenizer import DEFAULT_TOKENIZER_ID, check_tokenizer_offline
 from .vault import Binding, checked_path
 
@@ -78,7 +78,8 @@ def _check_assets(binding: Binding, add) -> dict[str, str] | None:
     """Scan authorized assets. Returns rel_path -> hash, or None if any file failed."""
     owners = [binding.vault] + (["shared"] if binding.shared_skills else [])
     hashes: dict[str, str] = {}
-    known: set[tuple[str, str]] = set()
+    known: dict[tuple[str, str], tuple[str, str | None]] = {}
+    histories: list[HistoryAsset] = []
     recipes: list[tuple[str, RecipeAsset]] = []
     active_histories: dict[str, list[str]] = defaultdict(list)
     versions: Counter[str] = Counter()
@@ -122,11 +123,13 @@ def _check_assets(binding: Binding, add) -> dict[str, str] | None:
                     f"{seen[asset.id]} and {relative}",
                 )
             seen[asset.id] = relative
-            known.add((owner, asset.id))
+            known[owner, asset.id] = (asset.type, getattr(asset, "project", None))
             if isinstance(asset, RecipeAsset):
                 recipes.append((owner, asset))
-            elif isinstance(asset, HistoryAsset) and asset.status == "active":
-                active_histories[asset.project].append(asset.id)
+            elif isinstance(asset, HistoryAsset):
+                histories.append(asset)
+                if asset.status == "active":
+                    active_histories[asset.project].append(asset.id)
     summary = ", ".join(f"{k}={v}" for k, v in sorted(versions.items())) or "none"
     add("info", "format_versions", f"asset format versions: {summary}")
     for project, ids in sorted(active_histories.items()):
@@ -137,6 +140,16 @@ def _check_assets(binding: Binding, add) -> dict[str, str] | None:
                 f"project '{project}' has {len(ids)} active histories: "
                 + ", ".join(sorted(ids)),
             )
+    for history in histories:
+        previous = history.previous_snapshot_id
+        if previous is not None:
+            error = history_link_error(history, known.get((binding.vault, previous)))
+            if error:
+                add(
+                    "error",
+                    error,
+                    f"history '{history.id}' has invalid previous_snapshot_id '{previous}'",
+                )
     _check_recipes(binding, recipes, known, add)
     return hashes if clean else None
 
@@ -163,6 +176,12 @@ def _check_recipes(binding, recipes, known, add) -> None:
                         "recipe_asset_missing",
                         f"recipe '{recipe.id}' asset '{item.id}' is missing"
                         + (" (required)" if item.required else ""),
+                    )
+                elif known[target][0] != FOLDERS[group]:
+                    add(
+                        "error",
+                        "recipe_asset_type_mismatch",
+                        f"recipe '{recipe.id}' expects {FOLDERS[group]} '{item.id}', found {known[target][0]}",
                     )
         if recipe.l2_sources and documents is None:
             documents = _document_ids(binding, add)
@@ -210,7 +229,11 @@ def _check_index(binding: Binding, scanned: dict[str, str] | None, add) -> None:
         add("error", "index_missing", "index/context.db is missing; run cw index")
         return
     except sqlite3.Error:
-        add("error", "index_unreadable", "index cannot be read without side effects")
+        add(
+            "error",
+            "index_unreadable",
+            "Cannot safely read the index. Close active writers and retry. Do not delete SQLite journals.",
+        )
         return
     if scanned is None:
         return

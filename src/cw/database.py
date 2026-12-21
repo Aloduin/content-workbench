@@ -81,14 +81,27 @@ def open_readonly(home: Path) -> Iterator[sqlite3.Connection]:
     Used by diagnostics. It never falls back to the writable initializer.
     """
     path = checked_path(home, "index/context.db")
-    for ext in ("-journal", "-shm", "-wal"):
-        checked_path(home, "index/context.db" + ext)
     if not path.is_file():
         raise FileNotFoundError("index/context.db")
-    with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as db:
+
+    def snapshot() -> tuple[int, int, int, int]:
+        # immutable avoids creating WAL sidecars, but ignores uncheckpointed
+        # changes. Refuse journals and check for concurrent changes on exit.
+        for ext in ("-journal", "-shm", "-wal"):
+            if checked_path(home, "index/context.db" + ext).exists():
+                raise sqlite3.OperationalError("Cannot inspect a live journal")
+        stat = checked_path(home, "index/context.db").stat()
+        return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
+
+    before = snapshot()
+    with closing(
+        sqlite3.connect(f"{path.as_uri()}?mode=ro&immutable=1", uri=True)
+    ) as db:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA query_only=ON")
         yield db
+    if snapshot() != before:
+        raise sqlite3.OperationalError("Index changed during diagnostics")
 
 
 @contextmanager
