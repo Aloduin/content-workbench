@@ -15,6 +15,8 @@ from pydantic import (
     model_validator,
 )
 
+from .formats import check_format_version
+
 Scope = Literal["personal", "work", "shared"]
 AssetType = Literal["skill", "history", "background", "recipe"]
 Identifier = Annotated[str, Field(pattern=r"^[\w.-]+$")]
@@ -30,6 +32,7 @@ UUIDText = Annotated[
 Provenance = Literal["private_retained", "shared_source"]
 Priority = Literal["normal", "high"]
 Text = Annotated[str, Field(min_length=1, pattern=r"\S")]
+FormatVersion = Annotated[int, Field(strict=True, ge=1)]
 FOLDERS = {
     "skills": "skill",
     "histories": "history",
@@ -83,6 +86,7 @@ class Task(Schema):
 
 
 class Asset(Schema):
+    format_version: FormatVersion | None = None
     id: Identifier
     tags: list[str] = Field(default_factory=list)
 
@@ -263,7 +267,12 @@ def load_asset(path: Path, raw: bytes) -> tuple[Reusable, str]:
         header, body = match.groups()
     else:
         header, body = text, ""
-    asset = adapter.validate_python(parse_yaml(header))
+    data = parse_yaml(header)
+    if isinstance(data, dict) and "format_version" in data:
+        # Gate before schema validation: a newer file may carry fields this build
+        # does not know, which extra="forbid" would otherwise report vaguely.
+        check_format_version(data.get("type"), data["format_version"])
+    asset = adapter.validate_python(data)
     if isinstance(asset, SkillAsset):
         headings = {
             s.strip() for s in re.findall(r"^##[ \t]+(.+)$", body, re.MULTILINE)

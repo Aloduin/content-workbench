@@ -1,6 +1,6 @@
 # Phase 1 使用与验证
 
-> [V1.3 评审稿](spec-v1.3-proposal.md) 尚未生效。§01 拟新增文件版本检查与只读 doctor。§05 拟为会话导入提供唯一的新建例外。现有索引仍不写原文，恢复时需提供 Recipe 依赖的文件。
+> [V1.3](spec-v1.3-proposal.md) 已采纳。§01 的文件版本检查与只读 `cw doctor` 已在 M1.1 实现，见文末「格式版本与 cw doctor」。§05 的会话导入例外待 M1.5 实现，在此之前索引与所有入口仍不写原文，恢复时需提供 Recipe 依赖的文件。
 
 从 [快速开始](../README.md) 建立数据目录。运行 `uv run cw --help` 查看命令。重复执行 init 会补齐目录和索引表，保留已有配置与资产。默认不绑定 Vault，需要时可在 config/settings.yaml 将 default_vault 改成 work 或 personal。
 
@@ -34,3 +34,21 @@
 - Typer 和 Rich 提供 CLI 与表格，Pydantic v2 校验契约。PyYAML 的安全加载器同时处理配置和 Frontmatter，拒绝重复键并保留 off 字符串，避免为简单头部分隔重复引入解析依赖。
 - SQLite 使用 Python 自带模块。jieba 提供中文分词，tiktoken 估算 Token。Hatchling 仅用于构建，pytest 和 Ruff 仅用于开发。当前无模型调用、数据库服务或后台进程。
 - 按 [AGENTS.md](../AGENTS.md) 第 5 节执行锁文件、格式、测试和构建检查。CI 覆盖 Windows 和 Ubuntu 的 Python 3.11、3.13。测试使用临时目录和合成资产，符号链接用例需要系统创建链接的权限。
+
+## 格式版本与 cw doctor
+
+**格式版本（V1.3 §01）**　Background、History、Skill、Recipe 可选地在顶层写 `format_version: 1`。缺省视为 `1`（V1.2 格式），既有文件无需改写，蒸馏、Promote 也不会新增该字段。读取时先核对版本，再做 Schema 校验。高于当前 cw 支持范围（目前为 `1`）时报告“需要升级 cw”：`cw index` 中止并回滚本次更新，编译同样拒绝该资产，不按旧格式猜测。非正整数、布尔值或字符串版本直接视为无效。v0.1.0 的旧版 cw 不认识该字段，显式写入会触发其未知字段错误，请在所有设备升级后再使用。
+
+**cw doctor**　`cw doctor --vault work [--json]` 只读检查，不创建、修复或刷新任何内容：
+
+- cw 版本、索引结构版本、各类资产的 `format_version` 分布与不支持的版本；
+- 格式错误的资产、同库重复 ID、同项目多个 `active` History；
+- Recipe 引用的资产或文档缺失、被 Vault 策略拒绝；
+- 索引缺失、版本不符、不可只读打开，以及索引与文件不一致（仅警告，需手动 `cw index`）；
+- `operations/<vault>/` 中未完成的审批记录；
+- 离线词表缓存是否可读（不下载，不填充缓存）；
+- 数据工作区属于 Git 仓库时，`conversations/`、`operations/`、`index/`、`packages/` 是否被忽略或已被跟踪（仅警告，不修改配置）。
+
+退出码：`0` 通过或仅有警告，`1` 存在数据错误或必需检查无法完成，`2` 用法或配置错误（例如 Vault 未注册、未执行 `cw init`）。链接、越界等未授权访问立即中止并以 `1` 退出，不降级为警告。输出只涉及绑定的 Vault 与获准的共享 Skill。
+
+M1.1 尚未包含 `--project-dir`、`.cw/project.yaml`、交接单和会话快照检查，将随 M1.3–M1.5 同步加入。

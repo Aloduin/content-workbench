@@ -4,7 +4,20 @@
 
 ## 未发布
 
+### 新增功能
+
+- **M1.1 · 文件格式版本与只读体检**（V1.3 §01）
+  - Background、History、Skill、Recipe 支持可选的顶层 `format_version`，缺省视为 `1`，既有文件无需改写。读取时先于 Schema 校验核对版本，高于支持范围时 `cw index` 中止并回滚、编译拒绝该资产，并提示升级 cw（新增 `UnsupportedFormatError`）。
+  - 新增只读命令 `cw doctor --vault <vault> [--json]`：检查格式版本、格式错误资产、重复 ID、同项目多个 `active` History、Recipe 引用、索引存在性与结构版本、索引是否过期、未完成的审批记录、离线词表及数据工作区的 Git 忽略规则。使用只读 SQLite 连接，不联网、不创建或修复任何文件。退出码 0 通过或仅警告，1 数据错误，2 用法或配置错误。
+  - `--project-dir`、`.cw/project.yaml`、交接单与会话快照检查随 M1.3–M1.5 加入。
+
+### 兼容性
+
+- 新增 `format_version` 字段后，v0.1.0 的旧版 cw 会拒绝显式写入该字段的文件。现有资产默认不写该字段，不受影响。索引结构版本保持 `2`，无需重建。
+
 ### 文档
+
+- **采纳 [V1.3](docs/spec-v1.3-proposal.md)**（2026-12-21，经用户确认），按 M1.1–M1.8 分阶段实现。同步 README、架构文档、Phase 1–5 指引和 AGENTS.md：`sources/` 仍严格只读，唯一例外是 M1.5 的 `cw import-session` 在 `sources/<绑定 Vault>/conversations/` 独占新建，该例外在对应阶段合入前不可使用；新增 `state/<vault>/` 与 `operations/<vault>/` 两个本地写入面。
 
 - 修订 [V1.3 评审稿](docs/spec-v1.3-proposal.md)，补充审批互斥与中断恢复、报告匹配、逻辑任务、交接快照并发与预算、History 提升、会话来源核验与去重、轻量和完整恢复验收。同步开发约束、架构及 Phase 1–5 指引，移除 MCP 示例中的机器路径。仍待采纳，不改变 v0.1.0 的权限、接口、索引或文件格式。
 

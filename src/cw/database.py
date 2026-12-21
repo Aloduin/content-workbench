@@ -75,6 +75,23 @@ PRAGMA user_version=2;
 
 
 @contextmanager
+def open_readonly(home: Path) -> Iterator[sqlite3.Connection]:
+    """Open an existing index without creating, migrating or writing anything.
+
+    Used by diagnostics. It never falls back to the writable initializer.
+    """
+    path = checked_path(home, "index/context.db")
+    for ext in ("-journal", "-shm", "-wal"):
+        checked_path(home, "index/context.db" + ext)
+    if not path.is_file():
+        raise FileNotFoundError("index/context.db")
+    with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA query_only=ON")
+        yield db
+
+
+@contextmanager
 def database(home: Path) -> Iterator[sqlite3.Connection]:
     path = checked_path(home, "index/context.db")
     for ext in ("-journal", "-shm", "-wal"):

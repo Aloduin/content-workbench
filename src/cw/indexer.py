@@ -15,7 +15,7 @@ import yaml
 from pydantic import ValidationError
 
 from .database import database
-from .exceptions import VaultAccessError, WorkbenchError
+from .exceptions import UnsupportedFormatError, VaultAccessError, WorkbenchError
 from .models import (
     FOLDERS,
     AssetType,
@@ -110,6 +110,8 @@ def asset_files(binding: Binding, owner: str) -> Iterator[tuple[Path, str, str]]
 def parse(path: Path, raw: bytes, kind: str) -> tuple[Reusable, str]:
     try:
         asset, body = load_asset(path, raw)
+    except UnsupportedFormatError as exc:
+        raise UnsupportedFormatError(f"{path.name}: {exc}") from exc
     except ValidationError as exc:
         field = ".".join(map(str, exc.errors()[0]["loc"]))
         raise WorkbenchError(f"{path.name}: invalid {kind} field: {field}") from exc
