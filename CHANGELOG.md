@@ -4,7 +4,9 @@
 
 ## 未发布
 
-（暂无）
+### 文档
+
+- 新增 [V1.3 工程修订草案](docs/spec-v1.3-proposal.md)（待采纳，不影响当前行为）：格式版本与 `cw doctor`、`cw review` 审核命令、`.cw/project.yaml` 仓库声明、未审核工作状态层（交接单）、`cw import-session` 脱敏会话导入、MCP 交接工具与客户端接入配置。
 
 ## [0.1.0] - 2026-12-20
 
