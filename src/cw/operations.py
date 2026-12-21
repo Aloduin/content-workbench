@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import secrets
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -21,7 +22,12 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from .exceptions import OperationBusyError, OperationPendingError, WorkbenchError
+from .exceptions import (
+    OperationBusyError,
+    OperationPendingError,
+    VaultAccessError,
+    WorkbenchError,
+)
 from .vault import Binding, checked_path
 
 if os.name == "nt":
@@ -45,7 +51,7 @@ else:
         fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
-_HELD: set[tuple[str, str]] = set()
+_ownership = threading.local()
 
 
 def sha(data: bytes | None) -> str | None:
@@ -54,9 +60,10 @@ def sha(data: bytes | None) -> str | None:
 
 @contextmanager
 def vault_lock(binding: Binding) -> Iterator[None]:
-    """Exclusive per-Vault lock. Re-entrant inside one process, fail-fast across."""
-    key = (str(binding.home), binding.vault)
-    if key in _HELD:
+    """Only the owning thread may re-enter. All other callers take the OS lock."""
+    key = (os.getpid(), binding.home, binding.vault)
+    held = vars(_ownership).setdefault("held", set())
+    if key in held:
         yield
         return
     folder = checked_path(binding.home, "operations")
@@ -70,11 +77,11 @@ def vault_lock(binding: Binding) -> Iterator[None]:
                 f"Another cw operation holds the '{binding.vault}' lock. "
                 "Wait for it to finish and retry."
             ) from exc
-        _HELD.add(key)
+        held.add(key)
         try:
             yield
         finally:
-            _HELD.discard(key)
+            held.discard(key)
             _unlock(handle)
 
 
@@ -98,6 +105,14 @@ def ensure_no_pending(binding: Binding) -> None:
             + ", ".join(found)
             + ". Run cw doctor and follow docs/phase-2.md before continuing."
         )
+
+
+@contextmanager
+def stable_vault(binding: Binding) -> Iterator[None]:
+    """Check for interrupted reviews only after excluding competing writers."""
+    with vault_lock(binding):
+        ensure_no_pending(binding)
+        yield
 
 
 class Step(BaseModel):
@@ -146,6 +161,8 @@ class OperationLog:
     def begin(
         cls, binding: Binding, kind: str, asset_id: str, steps: list[Step]
     ) -> OperationLog:
+        for step in steps:
+            binding.asset_path(binding.vault, step.path)
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
         record = Record(
             operation_id=f"op-{stamp}-{secrets.token_hex(3)}",
@@ -173,7 +190,7 @@ class OperationLog:
 
 
 def _classify(binding: Binding, step: Step) -> str:
-    path = checked_path(binding.home, step.path)
+    path = binding.asset_path(binding.vault, step.path)
     current = path.read_bytes() if path.is_file() else None
     now = sha(current)
     if now == step.before_hash:
@@ -195,9 +212,15 @@ def describe_pending(binding: Binding) -> list[str]:
                 binding.home, f"operations/{binding.vault}/{child.name}"
             )
             record = Record.model_validate(json.loads(checked.read_text("utf8")))
+        except VaultAccessError:
+            raise
         except (OSError, ValueError, ValidationError, WorkbenchError):
             lines.append(f"{child.name}: record is unreadable; inspect it manually")
             continue
+        if record.vault != binding.vault:
+            raise VaultAccessError("Recovery record outside bound Vault")
+        for step in record.steps:
+            binding.asset_path(binding.vault, step.path)
         lines.append(
             f"{record.operation_id} ({record.kind} {record.asset_id}, "
             f"{record.created_at})"
@@ -205,6 +228,8 @@ def describe_pending(binding: Binding) -> list[str]:
         for number, step in enumerate(record.steps, 1):
             try:
                 state = _classify(binding, step)
+            except VaultAccessError:
+                raise
             except (OSError, WorkbenchError):
                 state = "unreadable"
             lines.append(f"  step {number} {step.action} {step.path}: {state}")

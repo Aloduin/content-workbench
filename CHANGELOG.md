@@ -8,8 +8,8 @@
 
 - **M1.2 · 人工审核 `cw review`**（V1.3 §02）
   - 新增 `cw review list|show|approve|reject`。approve/reject 只在真实终端运行，输入草稿 ID 确认，无 `--yes`，不经 MCP 暴露。Background、Skill 只改顶层 `status`，History 一次完成「旧快照归档、新快照发布、草稿移除、Recipe 引用替换」，Recipe 只替换匹配的标量并保留注释、引号与换行。
-  - Skill 发布需现场通过静态检查，并按 Vault、ID、版本、内容哈希（及可选的 `--suite` 测试集哈希）匹配测试报告：`failed` 阻止发布，`stale` 与 `missing` 需再次确认，损坏报告报错。
-  - 按 Vault 的跨进程互斥锁（`operations/<vault>.lock`，进程退出自动释放）覆盖审批与 `cw index`；确认后重新复核全部输入指纹；写前独占创建恢复记录 `operations/<vault>/`。记录存在时编译与新审批被拒绝，`cw doctor` 逐步骤标注 original / planned / unexpected。中断后的恢复为手工流程，见 [Phase 2](docs/phase-2.md)。
+  - Skill 发布需现场通过静态检查，并按 Vault、ID、版本、内容哈希及可用的默认或显式测试集哈希匹配测试报告：`failed` 阻止发布，`stale` 与 `missing` 需再次确认，损坏报告报错。
+  - 按 Vault 的互斥锁覆盖跨线程、跨进程审批、索引、搜索与编译快照读取。预检计划中的引用，写入后逐项核对文件和索引。History show 同时显示全文与差异。恢复记录仅允许访问绑定 Vault 的资产。中断时保留操作 ID，普通索引、编译、搜索和新审批被拒绝，手工修复后使用 `cw index --rebuild --recover` 确认重建，`cw doctor` 逐步骤标注 original / planned / unexpected。中断后的恢复为手工流程，见 [Phase 2](docs/phase-2.md)。
 
 - **M1.1 · 文件格式版本与只读体检**（V1.3 §01）
   - Background、History、Skill、Recipe 支持可选的顶层 `format_version`，缺省视为 `1`，既有文件无需改写。读取时先于 Schema 校验核对版本，高于支持范围时 `cw index` 中止并回滚、编译拒绝该资产，并提示升级 cw（新增 `UnsupportedFormatError`）。

@@ -24,8 +24,9 @@ from pydantic import ValidationError
 
 from . import operations
 from .database import database
+from .doctor import check_asset_graph
 from .exceptions import ReviewError, WorkbenchError
-from .indexer import asset_files, digest, index, parse
+from .indexer import _index, asset_files, digest, parse
 from .models import (
     HEADINGS,
     BackgroundAsset,
@@ -36,8 +37,10 @@ from .models import (
 )
 from .skill_eval import (
     SkillEvalReport,
+    SkillEvalSuite,
     _heading_sections,
     _run_static_checks,
+    default_suite_path,
     load_eval_suite,
 )
 from .vault import Binding, checked_path, is_draft_history_path
@@ -119,11 +122,13 @@ class Plan:
     recipe_edits: tuple[tuple[str, RefEdit], ...]
     skill: SkillTest | None
     previous_id: str | None
+    suite_hash: str | None
 
     def fingerprint(self) -> str:
         data = {
             "action": self.action,
             "id": self.asset_id,
+            "suite_hash": self.suite_hash,
             "changes": [
                 [c.path, c.action, operations.sha(c.before), operations.sha(c.after)]
                 for c in self.changes
@@ -264,8 +269,21 @@ def skill_test(
     return SkillTest("missing", detail, None, static_state, frozen)
 
 
+def _suite(entry: Entry, path: Path | None) -> tuple[SkillEvalSuite | None, str | None]:
+    if path is None:
+        path = default_suite_path(entry.asset.id)
+        if not path.exists() and not path.is_symlink():
+            return None, None
+    path = path.absolute()
+    checked_path(Path(path.anchor), path.relative_to(path.anchor).as_posix())
+    suite, checksum = load_eval_suite(path)
+    if suite.skill_id != entry.asset.id:
+        raise ReviewError("Test suite skill_id does not match the draft")
+    return suite, checksum
+
+
 def _static_review(
-    binding: Binding, entry: Entry, suite_path: Path | None
+    binding: Binding, entry: Entry, suite: SkillEvalSuite | None
 ) -> list[str]:
     """Static checks run on the spot. Returns failure messages (empty = passed)."""
     asset = entry.asset
@@ -280,8 +298,7 @@ def _static_review(
         binding.validate_refs(binding.vault, asset)
     except WorkbenchError as exc:
         problems.append(f"source policy: {exc}")
-    if suite_path is not None:
-        suite, _ = load_eval_suite(suite_path)
+    if suite is not None:
         report = _run_static_checks(binding, binding.vault, asset, entry.body, suite)
         if not report.passed:
             problems.append("static checks against the test suite failed")
@@ -316,15 +333,16 @@ def build_plan(
     kind = draft.kind
     target = (APPROVED if action == "approve" else REJECTED)[kind]
     skill: SkillTest | None = None
+    suite_hash = None
     if kind == "skill":
-        suite_hash = load_eval_suite(suite_path)[1] if suite_path else None
+        suite, suite_hash = _suite(draft, suite_path)
         skill = skill_test(binding, draft, suite_hash)
         if action == "approve":
             if skill.status == "failed":
                 raise ReviewError(
                     "The matching Skill test failed; fix the Skill and re-run cw skill-test"
                 )
-            problems = _static_review(binding, draft, suite_path)
+            problems = _static_review(binding, draft, suite)
             if problems:
                 raise ReviewError("Static checks failed: " + "; ".join(problems))
     changes: list[Change] = []
@@ -393,6 +411,7 @@ def build_plan(
             _validate(change.path, change.after, kind, target)
         else:
             _validate(change.path, change.after, _kind_of(change.path), None)
+    _preflight(binding, entries, changes)
     return Plan(
         action,
         binding.vault,
@@ -403,7 +422,46 @@ def build_plan(
         tuple(recipe_edits),
         skill,
         previous,
+        suite_hash,
     )
+
+
+def _preflight(binding: Binding, entries: list[Entry], changes: list[Change]) -> None:
+    """Check the post-review inventory in memory, before any write or prompt."""
+    projected = {entry.rel: entry.asset for entry in entries}
+    for change in changes:
+        if change.after is None:
+            del projected[change.path]
+        else:
+            projected[change.path] = parse(
+                Path(change.path), change.after, _kind_of(change.path)
+            )[0]
+    known = {}
+    histories = []
+    recipes = []
+
+    def register(owner: str, asset: Reusable) -> None:
+        binding.validate_asset_policy(owner, asset)
+        binding.validate_refs(owner, asset)
+        key = (owner, asset.id)
+        if key in known:
+            raise ReviewError(f"Duplicate asset ID '{asset.id}'; run cw doctor")
+        known[key] = (asset.type, getattr(asset, "project", None))
+        if isinstance(asset, HistoryAsset):
+            histories.append(asset)
+        elif isinstance(asset, RecipeAsset):
+            recipes.append((owner, asset))
+
+    for asset in projected.values():
+        register(binding.vault, asset)
+    if binding.shared_skills:
+        for path, _, kind in asset_files(binding, "shared"):
+            register("shared", parse(path, path.read_bytes(), kind)[0])
+
+    def fail(_severity: str, code: str, message: str) -> None:
+        raise ReviewError(f"{code}: {message}")
+
+    check_asset_graph(binding, known, histories, recipes, fail)
 
 
 def _kind_of(rel: str) -> str:
@@ -448,7 +506,7 @@ def list_drafts(binding: Binding) -> list[dict[str, str]]:
         test = "-"
         if isinstance(asset, SkillAsset):
             try:
-                test = skill_test(binding, entry).status
+                test = skill_test(binding, entry, _suite(entry, None)[1]).status
             except ReviewError:
                 test = "error"
         rows.append(
@@ -491,17 +549,18 @@ def render_draft(
         "Schema:  valid",
     ]
     if draft.kind == "skill":
-        suite_hash = load_eval_suite(suite_path)[1] if suite_path else None
+        suite, suite_hash = _suite(draft, suite_path)
         state = skill_test(binding, draft, suite_hash)
         lines.append(f"Skill test: {state.status} - {state.detail}")
         if state.report:
             lines.append(f"  report: {state.report}")
         if state.static:
             lines.append(f"  static-only report: {state.static}")
-        problems = _static_review(binding, draft, suite_path)
+        problems = _static_review(binding, draft, suite)
         lines.append("Static:  " + ("passed" if not problems else "; ".join(problems)))
     previous = _previous_text(entries, draft)
     lines.append("")
+    lines.append(draft.text)
     if previous is not None:
         rel, text = previous
         lines.append(f"Diff against {rel}:")
@@ -514,8 +573,6 @@ def render_draft(
                 lineterm="",
             )
         )
-    else:
-        lines.append(draft.text)
     return "\n".join(lines)
 
 
@@ -618,12 +675,23 @@ def _verify(binding: Binding, plan: Plan) -> None:
                 ):
                     raise ReviewError("A Recipe still references the archived snapshot")
     with database(binding.home) as db:
-        row = db.execute(
-            "SELECT status FROM assets_meta WHERE vault=? AND id=?",
-            (binding.vault, plan.asset_id),
-        ).fetchone()
-    if not row or row["status"] != expected:
-        raise ReviewError("The index does not reflect the new state")
+        for change in plan.changes:
+            path = binding.asset_path(binding.vault, change.path)
+            row = db.execute(
+                "SELECT id,status,content_hash FROM assets_meta WHERE vault=? AND rel_path=?",
+                (binding.vault, change.path),
+            ).fetchone()
+            if change.after is None:
+                if path.exists() or row is not None:
+                    raise ReviewError(
+                        f"Deletion not reflected in files and index: {change.path}"
+                    )
+                continue
+            if not path.is_file() or path.read_bytes() != change.after:
+                raise ReviewError(f"File differs from approved plan: {change.path}")
+            asset, _ = parse(path, change.after, _kind_of(change.path))
+            if not row or tuple(row) != (asset.id, asset.status, digest(change.after)):
+                raise ReviewError(f"Index differs from approved plan: {change.path}")
 
 
 def _run(
@@ -680,6 +748,9 @@ def _run(
         )
         op_id = log.record.operation_id
         try:
+            confirmer.show(
+                f"Operation {op_id}. If interrupted, run cw doctor --vault {binding.vault}."
+            )
             _hit("after_record")
             for number, change in enumerate(plan.changes):
                 _hit(f"before_step_{number}")
@@ -688,17 +759,22 @@ def _run(
                 log.mark_done(number)
                 _hit(f"after_step_{number}")
             _hit("before_index")
-            index(binding)
+            _index(binding, False, list_docs=False)
             _hit("after_index")
-            _verify(binding, plan)
             _hit("before_clear")
-        except Exception as exc:
+            _verify(binding, plan)
+        except (Exception, KeyboardInterrupt) as exc:
             raise ReviewError(
                 f"Operation {op_id} did not finish and its record was kept. "
                 "Run cw doctor and follow the recovery steps in docs/phase-2.md. "
                 f"Cause: {exc}"
             ) from exc
-        log.clear()
+        try:
+            log.clear()
+        except (OSError, KeyboardInterrupt) as exc:
+            raise ReviewError(
+                f"Check operation {op_id} with cw doctor before retrying."
+            ) from exc
         return Outcome(op_id, tuple(c.path for c in plan.changes))
 
 

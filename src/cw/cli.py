@@ -69,6 +69,12 @@ def index(
     vault: Vault = None,
     *,
     rebuild: bool = False,
+    recover: Annotated[
+        bool,
+        typer.Option(
+            "--recover", help="Confirm a recovery rebuild after manual repair."
+        ),
+    ] = False,
     list_docs: Annotated[
         bool,
         typer.Option(
@@ -78,9 +84,25 @@ def index(
 ) -> None:
     """Refresh allowed assets and original document fingerprints."""
     try:
-        result = indexer.index(
-            bind(workspace(home), vault), rebuild, list_docs=list_docs
-        )
+        binding = bind(workspace(home), vault)
+        if recover:
+            if not rebuild or list_docs:
+                raise WorkbenchError(
+                    "Use --recover with --rebuild and without --list-docs"
+                )
+            terminal = TerminalConfirmer()
+            result = indexer.recovery_rebuild(
+                binding,
+                lambda name: (
+                    terminal.interactive()
+                    and terminal.ask(
+                        f"After manual repair, type '{name}' to rebuild its index: ",
+                        name,
+                    )
+                ),
+            )
+        else:
+            result = indexer.index(binding, rebuild, list_docs=list_docs)
         typer.echo(json.dumps(result, ensure_ascii=False))
     except (WorkbenchError, OSError, sqlite3.Error) as exc:
         fail(exc)
@@ -398,11 +420,7 @@ def skill_test(
     try:
         binding = bind(workspace(home), vault)
         _, bare_id = binding.parse_asset_ref(skill_ref, allow_shared=True)
-        suite_path = (
-            suite
-            if suite is not None
-            else Path("tests/skill_evals") / f"{bare_id}.yaml"
-        )
+        suite_path = suite or skill_eval.default_suite_path(bare_id)
         report = skill_eval.evaluate_skill(
             binding,
             skill_ref,

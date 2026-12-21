@@ -6,7 +6,7 @@ import logging
 import re
 import sqlite3
 import warnings
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from functools import cache
 from pathlib import Path
@@ -24,7 +24,7 @@ from .models import (
     Reusable,
     load_asset,
 )
-from .operations import vault_lock
+from .operations import describe_pending, pending, stable_vault, vault_lock
 from .tokenizer import DEFAULT_TOKENIZER_ID, estimate_tokens
 from .vault import Binding, checked_path
 
@@ -243,8 +243,21 @@ def insert_asset(
 
 def index(binding: Binding, rebuild: bool = False, *, list_docs: bool = False) -> dict:
     """Refresh the index under the Vault lock (re-entrant inside a review)."""
-    with vault_lock(binding):
+    with stable_vault(binding):
         return _index(binding, rebuild, list_docs=list_docs)
+
+
+def recovery_rebuild(binding: Binding, confirm: Callable[[str], bool]) -> dict:
+    """Explicit recovery only. Never remove the maintainer's operation records."""
+    with vault_lock(binding):
+        if not pending(binding):
+            raise WorkbenchError("No pending review operation to recover")
+        describe_pending(binding)
+        if not confirm(binding.vault):
+            raise WorkbenchError(
+                "Recovery rebuild requires interactive Vault confirmation"
+            )
+        return _index(binding, True, list_docs=False)
 
 
 def _index(binding: Binding, rebuild: bool, *, list_docs: bool) -> dict:
@@ -342,7 +355,7 @@ def search(
     match = " AND ".join(f'"{token}"' for token in dict.fromkeys(tokens))
     params = {**permissions(binding), "query": match, "type": asset_type}
     result = []
-    with database(binding.home) as db:
+    with stable_vault(binding), database(binding.home) as db:
         rows = db.execute(
             f"""SELECT a.* FROM assets_fts f
           JOIN assets_meta a ON a.id=f.id AND a.vault=f.vault AND a.type=f.type

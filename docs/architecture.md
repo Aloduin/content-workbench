@@ -63,7 +63,7 @@ flowchart TD
 | `index/context.db` | 资产元数据、FTS5、Manifest、L3 缓存。重建一个 Vault 时保留另一 Vault 的私有记录 |
 | `packages/<vault>/` | 每次编译的最终正文、依赖指纹和诊断记录。默认新建，不覆盖历史交付 |
 | `state/<vault>/`（M1.4 起） | 未审核的任务交接单，独占新建、不覆盖，随 Vault 同步，不进索引和 L1 |
-| `operations/<vault>/`、`operations/<vault>.lock` | review 审批的本地恢复记录和 Vault 互斥锁，不进 Git、索引或上下文，记录未清除时阻止编译与新的审批 |
+| `operations/<vault>/`、`operations/<vault>.lock` | review 审批的本地恢复记录和 Vault 互斥锁，不进 Git、索引或上下文，未完成记录阻止编译、搜索、普通索引与新的审批。手工修复后仅允许交互确认的 `cw index --rebuild --recover` 重建索引 |
 
 ### 模块职责
 

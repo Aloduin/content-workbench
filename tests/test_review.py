@@ -861,3 +861,202 @@ def test_operation_lock_file_is_local_and_reusable(world, home):
     assert (home / "operations/work.lock").exists()
     with operations.vault_lock(world):
         pass
+
+
+@pytest.mark.parametrize(
+    ("owner", "path"),
+    [
+        ("personal", "vaults/work/backgrounds/a.md"),
+        ("work", "vaults/personal/backgrounds/private.md"),
+        ("work", "vaults/shared/skills/shared.md"),
+        ("work", "sources/work/documents/a.md"),
+        ("work", "config/settings.yaml"),
+    ],
+)
+def test_record_cannot_read_foreign_files(world, home, owner, path, monkeypatch):
+    from cw.exceptions import VaultAccessError
+
+    log = operations.OperationLog.begin(world, "approve", "x", [])
+    raw = log.record.model_dump()
+    raw.update(
+        vault=owner,
+        steps=[
+            {
+                "path": path,
+                "action": "replace",
+                "before_hash": None,
+                "after_hash": None,
+                "before_text": None,
+                "after_text": None,
+            }
+        ],
+    )
+    log.path.write_text(json.dumps(raw), "utf8")
+    read = Path.read_bytes
+
+    def guarded(p):
+        assert p != home / path
+        return read(p)
+
+    monkeypatch.setattr(Path, "read_bytes", guarded)
+    with pytest.raises(VaultAccessError):
+        operations.describe_pending(world)
+
+
+def test_threads_cannot_borrow_lock(world):
+    from concurrent.futures import ThreadPoolExecutor
+
+    with (
+        operations.vault_lock(world),
+        ThreadPoolExecutor(1) as pool,
+        pytest.raises(OperationBusyError),
+    ):
+        pool.submit(index, world).result(timeout=5)
+
+
+def test_compile_holds_lock_during_snapshot(world, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from cw import compiler
+
+    original = compiler._load_asset_from_db
+    checked = []
+
+    def during_read(*args, **kwargs):
+        if not checked:
+            with ThreadPoolExecutor(1) as pool, pytest.raises(OperationBusyError):
+                pool.submit(review.approve, world, "h-new", Fake()).result(timeout=8)
+            checked.append(True)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(compiler, "_load_asset_from_db", during_read)
+    result = compile_context(
+        world, CompileRequest(task_prompt="x", recipe_id="r-hist"), save_package=False
+    )
+    assert checked and "旧决策XYZ" in result.rendered_context
+
+
+@pytest.mark.parametrize(
+    "target", ["histories/h-new.md", "recipes/r-hist.yaml", "index"]
+)
+def test_final_hash_mismatch_keeps_record(world, home, monkeypatch, target):
+    def change(point):
+        if point == "before_clear":
+            if target == "index":
+                with database(home) as db:
+                    db.execute(
+                        "UPDATE assets_meta SET content_hash='bad' WHERE id='h-new'"
+                    )
+            else:
+                with (home / "vaults/work" / target).open("ab") as stream:
+                    stream.write(b"\n# changed\n")
+
+    monkeypatch.setattr(review, "fault", change)
+    with pytest.raises(ReviewError, match="did not finish"):
+        review.approve(world, "h-new", Fake())
+    assert operations.pending(world)
+
+
+def make_suite(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        yaml.safe_dump(
+            {
+                "skill_id": "sk-1",
+                "skill_version": "1.0.0",
+                "cases": [
+                    {"name": k, "type": k, "prompt": "initial"}
+                    for k in ("applicable", "boundary", "non_applicable")
+                ],
+            }
+        ),
+        "utf8",
+    )
+
+
+def test_suite_changed_during_confirmation(skill_world, home):
+    suite = home / "suite.yaml"
+    make_suite(suite)
+
+    def mutate(n):
+        if n == 1:
+            suite.write_text(
+                suite.read_text("utf8").replace("initial", "changed"), "utf8"
+            )
+
+    with pytest.raises(ReviewError, match="Inputs changed"):
+        review.approve(skill_world, "sk-1", Fake(on_ask=mutate), suite_path=suite)
+    assert not operations.pending(skill_world)
+
+
+def test_default_suite_invalidates_old_report(skill_world, home, monkeypatch):
+    monkeypatch.chdir(home)
+    make_suite(home / "tests/skill_evals/sk-1.yaml")
+    write_report(home, SKILL_REL)
+    assert review.list_drafts(skill_world)[0]["skill_test"] == "stale"
+    with pytest.raises(ReviewError, match="declined"):
+        review.approve(skill_world, "sk-1", Fake(answers=[True, False]))
+
+
+def test_pending_only_allows_confirmed_rebuild(world, monkeypatch):
+    operations.OperationLog.begin(world, "approve", "x", [])
+    for rebuild in (False, True):
+        with pytest.raises(OperationPendingError):
+            index(world, rebuild)
+    args = ["index", "--vault", "work", "--rebuild", "--recover"]
+    assert runner.invoke(app, args, input="work\n").exit_code != 0
+    monkeypatch.setattr(TerminalConfirmer, "interactive", lambda self: True)
+    assert runner.invoke(app, args, input="personal\n").exit_code != 0
+    assert runner.invoke(app, args, input="work\n").exit_code == 0
+    assert operations.pending(world)
+
+
+@pytest.mark.parametrize("problem", ["recipe", "previous", "duplicate", "doc"])
+def test_preflight_before_confirmation(world, home, problem):
+    if problem == "recipe":
+        path = home / "vaults/work/recipes/r-hist.yaml"
+        path.write_text(RECIPE_TEXT.replace("h-other", "missing"), "utf8")
+    elif problem == "doc":
+        path = home / "vaults/work/recipes/r-hist.yaml"
+        path.write_text(
+            RECIPE_TEXT.replace(
+                "l2_sources: []", "l2_sources: [{doc_id: missing, required: true}]"
+            ),
+            "utf8",
+        )
+    elif problem == "previous":
+        put(
+            home,
+            "vaults/work/histories/bad.md",
+            hist("bad", "archived", previous="missing"),
+        )
+    else:
+        put(home, "vaults/work/backgrounds/dup.md", background("h-other"))
+    before = snapshot(home, *STATE)
+    confirmer = Fake()
+    with pytest.raises(ReviewError):
+        review.approve(world, "h-new", confirmer)
+    assert not confirmer.prompts
+    assert snapshot(home, *STATE) == before
+    assert not operations.pending(world)
+
+
+def test_show_includes_whole_history_and_diff(world, home):
+    entries = review.scan_vault(world)
+    draft = review.find_draft(entries, "h-new")
+    shown = review.render_draft(world, draft, entries, None)
+    assert draft.text in shown and "Diff against" in shown
+
+
+def test_keyboard_interrupt_preserves_recovery_hint(world, monkeypatch):
+    def interrupt(point):
+        if point == "after_write_0":
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(review, "fault", interrupt)
+    confirmer = Fake()
+    with pytest.raises((ReviewError, KeyboardInterrupt)) as caught:
+        review.approve(world, "h-new", confirmer)
+    op = Path(operations.pending(world)[0]).stem
+    assert op in str(caught.value) and "cw doctor" in str(caught.value)
+    assert op in "\n".join(confirmer.shown)

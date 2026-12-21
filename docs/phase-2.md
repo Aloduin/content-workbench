@@ -62,7 +62,7 @@ uv run cw skill-test skill-system-design --vault work --judge --json
 
 ## 4. 人工审核：cw review
 
-AI 生成的草稿只能通过 `cw review approve` 变为 `active` 或 `verified`。命令只在真实终端中运行，不提供 `--yes`，不经 MCP 暴露。管道、脚本和重定向一律拒绝。终端确认只防误操作，不构成安全边界：能执行本地 Shell 的 Agent 仍可直接改文件，建议用 Git 审查资产变更。
+`cw review approve` 对已审核草稿执行发布。approve 和 reject 只在真实终端中运行，不提供 `--yes`，不经 MCP 暴露。管道、脚本和重定向一律拒绝。终端确认只防误操作，不构成安全边界：能执行本地 Shell 的 Agent 仍可直接改文件，建议用 Git 审查资产变更。
 
 | 命令 | 行为 |
 | --- | --- |
@@ -74,24 +74,24 @@ AI 生成的草稿只能通过 `cw review approve` 变为 `active` 或 `verified
 **发布规则**
 
 - **Background**：`draft` → `active`，只改顶层 `status` 一行，注释、引号和换行风格保持不变。
-- **Skill**：`draft` → `verified`。必须现场通过静态检查（四个必需标题且非空、Vault 与来源策略）。测试报告按 Vault、Skill ID、版本和 `skill_content_hash` 精确匹配，传入 `--suite` 时再核对 `suite_hash`。取最近的匹配完整报告：全部用例通过为 `passed`；有失败用例或人工否决为 `failed`，**禁止发布**；只有内容、版本或测试集已变化的旧报告为 `stale`；没有报告或只有静态检查为 `missing`。`stale` 与 `missing` 需再次输入草稿 ID。报告损坏会报错，不会当作 `missing`。LLM Judge 分数只作参考。
+- **Skill**：`draft` → `verified`。必须现场通过静态检查（四个必需标题且非空、Vault 与来源策略）。测试报告按 Vault、Skill ID、版本和 `skill_content_hash` 精确匹配，优先使用显式 `--suite`，否则查找与 `cw skill-test` 相同的 `tests/skill_evals/<id>.yaml`。有测试集时核对 `suite_hash`，测试集的出现、消失或内容变化会使审批计划失效。取最近的匹配完整报告：全部用例通过为 `passed`；有失败用例或人工否决为 `failed`，**禁止发布**；只有内容、版本或测试集已变化的旧报告为 `stale`；没有报告或只有静态检查为 `missing`。`stale` 与 `missing` 需再次输入草稿 ID。报告损坏会报错，不会当作 `missing`。LLM Judge 分数只作参考。
 - **History**：同项目必须恰有一个 `active` 且其 ID 等于草稿的 `previous_snapshot_id`（首次建立快照时两者均为空）。多个 active、前序不符、`histories/<id>.md` 已存在均中止。发布时依次：旧快照标为 `archived`、新快照独占写入 `histories/<id>.md`、删除草稿、把本 Vault 各 Recipe 中 `l1_assets.histories[].id` 的旧 ID 标量替换为新 ID（逐处列出，需另行输入 `replace N` 确认）。只改这些标量，描述文字里出现的同名文本不动。含锚点、别名或块标量等无法无歧义修改的写法会被拒绝，请手工审核。
 
 **互斥与写前复核**
 
-- 整个审批过程持有 `operations/<vault>.lock`（操作系统级锁，进程退出即释放，不会遗留失效锁）。同一 Vault 的第二个审批或 `cw index` 会立即失败并提示稍后重试，不会排队。
-- 所有确认都在第一次业务写入之前完成。确认后会重新读取草稿、前序、测试报告和全部 Recipe 并核对指纹，任何变化都放弃本次审批，不写任何文件。
-- 写入前先独占创建恢复记录 `operations/<vault>/<操作 ID>.json`，保存每一步的路径、变更前后哈希和原文、进度。单文件用同目录临时文件加原子替换，全部完成并重建索引、验证唯一 active 后才删除记录。
-- 记录存在期间，`compile_context`、`cw compose` 和新的审批都会被拒绝，`cw doctor`、`cw review list/show` 仍可用。单文件替换是原子的，但多个文件不会同时生效。
+- 整个审批过程持有 `operations/<vault>.lock`（操作系统级锁，进程退出即释放，不会遗留失效锁）。仅持锁线程可以重入。审批、索引、搜索和编译读取快照时遵循同一互斥协议，冲突时立即失败。编译器在获取 Recipe、L1 和文档清单后释放锁，再调用 L3。
+- 确认前在内存中校验变更后的资产集合，检查重复 ID、History 前序和 Recipe 的资产类型及来源。所有确认都在第一次业务写入之前完成。确认后会重新读取草稿、前序、测试报告和全部 Recipe 并核对指纹，任何变化都放弃本次审批，不写任何文件。
+- 写入前先独占创建恢复记录 `operations/<vault>/<操作 ID>.json`，保存每一步的路径、变更前后哈希和原文、进度。单文件用同目录临时文件加原子替换，刷新索引后逐项比对计划字节、索引路径、ID、状态和哈希，确认删除项在磁盘及索引中均已消失，并检查唯一 active 后才清除记录。
+- 记录存在期间，普通索引（含单独 `--rebuild`）、搜索、`compile_context`、`cw compose` 和新的审批都会被拒绝，`cw doctor`、`cw review list/show` 仍可用。单文件替换是原子的，但多个文件不会同时生效。
 
 **中断后的恢复**
 
-审批中途失败（崩溃、断电、Ctrl-C、磁盘错误）时，命令会输出操作 ID，记录保留。cw 不会自动回滚或自动完成，因为无法确认期间是否有他人修改。请按以下步骤手工恢复：
+创建恢复记录后、业务写入前显示操作 ID。写入期间收到 Ctrl+C 时会提示操作 ID 和 `cw doctor`。断电或进程被强制终止时无法保证打印提示，重新启动后请用 doctor 检查。cw 不会自动回滚或自动完成，因为无法确认期间是否有他人修改。请按以下步骤手工恢复：
 
 1. 暂停所有可能操作该 Vault 的 cw 进程和 Agent。
-2. 运行 `cw doctor --vault <v>`。它按步骤列出当前文件相对记录的状态：`original`（仍是原值）、`planned`（已是计划值）、`unexpected`（既非原值也非计划值）。出现 `unexpected` 时停止，先弄清是谁改了文件，不要覆盖。
+2. 运行 `cw doctor --vault <v>`。它按步骤列出当前文件相对记录的状态：`original`（仍是原值）、`planned`（已是计划值）、`unexpected`（既非原值也非计划值）。先核对记录所属 Vault 和每个资产路径，禁止按其他 Vault、原始资料、共享区或配置路径操作。记录不可读、被拒绝或出现 `unexpected` 时停止，先弄清是谁改了文件，不要覆盖。
 3. 打开 `operations/<vault>/<操作 ID>.json`，其中 `before_text` 是变更前原文，`after_text` 是计划写入的内容。**向前完成**：对每个 `original` 步骤写入 `after_text`（`delete` 步骤删除文件）。**或回退**：对每个 `planned` 步骤写回 `before_text`（`create` 步骤删除新文件）。只能删除本操作创建的文件。
-4. 运行 `cw index --vault <v> --rebuild` 重建索引（恢复期间允许）。
+4. 仅在手工修复完成后运行 `cw index --vault <v> --rebuild --recover`，在交互终端输入当前 Vault 名确认。需有未完成记录，不能与 `--list-docs` 同用。命令只重建索引，不修改或清除恢复记录。
 5. 用 `cw review list`、`cw doctor` 和 Git 差异核验结果：同项目只有一个 `active` History，Recipe 引用正确。
 6. 把已核验的记录文件移出 `operations/<vault>/`，再次运行 `cw doctor`，应以退出码 0 通过。
 
