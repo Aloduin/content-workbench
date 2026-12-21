@@ -1,6 +1,6 @@
 # Phase 2 蒸馏、审核与 Skill Testing
 
-> [V1.3](spec-v1.3-proposal.md) 已采纳，以下内容待 M1.2 / M1.6 实现，当前仍为手工流程。§02 将以下手工流程封装为 review，所有确认先于写入。测试报告须与当前 Skill 的 Vault、ID、版本和内容哈希匹配。§04 的 state promote 只生成 History 草稿，候选决定仍须人工核对。
+> [V1.3](spec-v1.3-proposal.md) 已采纳。§02 的 `cw review` 已在 M1.2 实现，见第 4 节。§04 的 state promote 待 M1.6 实现，它只生成 History 草稿，候选决定仍须人工核对。
 
 Phase 2 在 Phase 1 资产管理基线上新增了 LLM Provider 隐私路由、三类资产蒸馏（`cw distill`）和三层 Skill Testing（`cw skill-test`）。所有 AI 生成内容默认落盘为草稿，禁止自动发布为 `verified` 或 `active`。
 
@@ -60,8 +60,45 @@ uv run cw skill-test skill-system-design --vault work --judge --json
 
 每次运行均会在 `packages/<vault>/skill_evals/` 下保存不可变 JSON 审计报告，记录 Skill 哈希、版本、测试集哈希、Prompt 版本与哈希、Provider/Model、参数指纹、各层检查结果与待填的 `human_review` 记录。
 
-## 4. 人工审核与状态切换
+## 4. 人工审核：cw review
 
-1. **Background**：核查关键事实与约束无误后，将 Frontmatter `status` 改为 `active`，运行 `cw index --vault <vault>`。
-2. **History**：核查 `decisions`、`open_tasks` 与 `open_questions`，将旧快照 `status` 改为 `archived`，将新草稿从 `histories/drafts/` 移至 `histories/` 并将 `status` 改为 `active`，同步更新引用它的 Recipe，运行 `cw index --vault <vault>`。
-3. **Skill**：先完成 `cw skill-test` 三类场景测试与人工抽查，确认 SOP 与边界无误后，再手动将 `status` 改为 `verified` 并运行 `cw index --vault <vault>`。如需共享发布，按 [V1.2 第 03 项](spec-v1.2-proposal.md) 人工脱敏后放入 `vaults/shared/skills/`。
+AI 生成的草稿只能通过 `cw review approve` 变为 `active` 或 `verified`。命令只在真实终端中运行，不提供 `--yes`，不经 MCP 暴露。管道、脚本和重定向一律拒绝。终端确认只防误操作，不构成安全边界：能执行本地 Shell 的 Agent 仍可直接改文件，建议用 Git 审查资产变更。
+
+| 命令 | 行为 |
+| --- | --- |
+| `cw review list --vault <v> [--type background\|history\|skill] [--json]` | 列出本 Vault 的草稿（含 `histories/drafts/`）：ID、类型、项目、日期、来源和最近的 Skill 测试状态 |
+| `cw review show <id> --vault <v> [--suite <文件>]` | 显示草稿全文、哈希、静态检查和 Skill 测试状态。History 显示与前序快照的差异。只读，无需终端 |
+| `cw review approve <id> --vault <v> [--suite <文件>]` | 展示完整变更清单后，输入草稿 ID 确认并发布 |
+| `cw review reject <id> --vault <v>` | 输入草稿 ID 确认后标为弃用，不删除文件：Background、History 变为 `archived`，Skill 变为 `deprecated` |
+
+**发布规则**
+
+- **Background**：`draft` → `active`，只改顶层 `status` 一行，注释、引号和换行风格保持不变。
+- **Skill**：`draft` → `verified`。必须现场通过静态检查（四个必需标题且非空、Vault 与来源策略）。测试报告按 Vault、Skill ID、版本和 `skill_content_hash` 精确匹配，传入 `--suite` 时再核对 `suite_hash`。取最近的匹配完整报告：全部用例通过为 `passed`；有失败用例或人工否决为 `failed`，**禁止发布**；只有内容、版本或测试集已变化的旧报告为 `stale`；没有报告或只有静态检查为 `missing`。`stale` 与 `missing` 需再次输入草稿 ID。报告损坏会报错，不会当作 `missing`。LLM Judge 分数只作参考。
+- **History**：同项目必须恰有一个 `active` 且其 ID 等于草稿的 `previous_snapshot_id`（首次建立快照时两者均为空）。多个 active、前序不符、`histories/<id>.md` 已存在均中止。发布时依次：旧快照标为 `archived`、新快照独占写入 `histories/<id>.md`、删除草稿、把本 Vault 各 Recipe 中 `l1_assets.histories[].id` 的旧 ID 标量替换为新 ID（逐处列出，需另行输入 `replace N` 确认）。只改这些标量，描述文字里出现的同名文本不动。含锚点、别名或块标量等无法无歧义修改的写法会被拒绝，请手工审核。
+
+**互斥与写前复核**
+
+- 整个审批过程持有 `operations/<vault>.lock`（操作系统级锁，进程退出即释放，不会遗留失效锁）。同一 Vault 的第二个审批或 `cw index` 会立即失败并提示稍后重试，不会排队。
+- 所有确认都在第一次业务写入之前完成。确认后会重新读取草稿、前序、测试报告和全部 Recipe 并核对指纹，任何变化都放弃本次审批，不写任何文件。
+- 写入前先独占创建恢复记录 `operations/<vault>/<操作 ID>.json`，保存每一步的路径、变更前后哈希和原文、进度。单文件用同目录临时文件加原子替换，全部完成并重建索引、验证唯一 active 后才删除记录。
+- 记录存在期间，`compile_context`、`cw compose` 和新的审批都会被拒绝，`cw doctor`、`cw review list/show` 仍可用。单文件替换是原子的，但多个文件不会同时生效。
+
+**中断后的恢复**
+
+审批中途失败（崩溃、断电、Ctrl-C、磁盘错误）时，命令会输出操作 ID，记录保留。cw 不会自动回滚或自动完成，因为无法确认期间是否有他人修改。请按以下步骤手工恢复：
+
+1. 暂停所有可能操作该 Vault 的 cw 进程和 Agent。
+2. 运行 `cw doctor --vault <v>`。它按步骤列出当前文件相对记录的状态：`original`（仍是原值）、`planned`（已是计划值）、`unexpected`（既非原值也非计划值）。出现 `unexpected` 时停止，先弄清是谁改了文件，不要覆盖。
+3. 打开 `operations/<vault>/<操作 ID>.json`，其中 `before_text` 是变更前原文，`after_text` 是计划写入的内容。**向前完成**：对每个 `original` 步骤写入 `after_text`（`delete` 步骤删除文件）。**或回退**：对每个 `planned` 步骤写回 `before_text`（`create` 步骤删除新文件）。只能删除本操作创建的文件。
+4. 运行 `cw index --vault <v> --rebuild` 重建索引（恢复期间允许）。
+5. 用 `cw review list`、`cw doctor` 和 Git 差异核验结果：同项目只有一个 `active` History，Recipe 引用正确。
+6. 把已核验的记录文件移出 `operations/<vault>/`，再次运行 `cw doctor`，应以退出码 0 通过。
+
+## 5. 手工审核（不使用 review 时）
+
+review 只是把下列手工步骤自动化，手工修改资产文件同样有效，但需自行保证同项目只有一个 `active` History 并更新 Recipe：
+
+1. **Background**：核查后将 `status` 改为 `active`，运行 `cw index --vault <vault>`。
+2. **History**：将旧快照改为 `archived`，把草稿移到 `histories/` 并改为 `active`，更新引用旧 ID 的 Recipe，重建索引。
+3. **Skill**：先完成 `cw skill-test` 三类场景测试与人工抽查，再把 `status` 改为 `verified`。如需共享发布，按 [V1.2 第 03 项](spec-v1.2-proposal.md) 人工脱敏后放入 `vaults/shared/skills/`。

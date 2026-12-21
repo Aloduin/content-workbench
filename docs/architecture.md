@@ -4,11 +4,11 @@
 
 ## 里程碑 1 设计边界（V1.3，已采纳）
 
-以下为已采纳的 [V1.3 修订](spec-v1.3-proposal.md) 的增量设计，按 M1.1–M1.8 分阶段落地，M1.1（格式版本与只读 doctor）已实现。后文第 1–5 节描述 v0.1.0 基线，随各阶段合入逐步更新。除 M1.5 的 `cw import-session` 外，所有入口继续遵守原始资料只读规则。
+以下为已采纳的 [V1.3 修订](spec-v1.3-proposal.md) 的增量设计，按 M1.1–M1.8 分阶段落地，M1.1（格式版本与只读 doctor）与 M1.2（`cw review`）已实现。后文第 1–5 节描述 v0.1.0 基线，随各阶段合入逐步更新。除 M1.5 的 `cw import-session` 外，所有入口继续遵守原始资料只读规则。
 
 | 责任边界 | V1.3 新增行为 | 失败时的处理 |
 | --- | --- | --- |
-| 文件与索引 | doctor 独立只读检查（M1.1 已实现），review 按 Vault 互斥并保存本地恢复记录 | 未完成审批阻断相关编译，维护者核对哈希后恢复 |
+| 文件与索引 | doctor 独立只读检查（M1.1 已实现），review 按 Vault 互斥并保存本地恢复记录（M1.2 已实现） | 未完成审批阻断相关编译，维护者核对哈希后恢复 |
 | 项目与任务 | CLI、MCP 共用项目校验。任务优先使用显式名称，其次使用当前分支 | 缺任务时编译降级，交接工具拒绝。错误声明不能切换 Vault |
 | 工作状态 | state 按 Vault、项目、任务存完整未审核快照，检查前序，单独计入预算 | 并发冲突要求重读合并。过期或超额整份排除 |
 | 原始资料 | 仅允许 import-session 在绑定业务区的 conversations 下独占新建脱敏快照。Hook 还须通过本机授权与归属核验 | 来源不明时 Hook 拒绝，禁止借 MCP 导入任意路径 |
@@ -63,7 +63,7 @@ flowchart TD
 | `index/context.db` | 资产元数据、FTS5、Manifest、L3 缓存。重建一个 Vault 时保留另一 Vault 的私有记录 |
 | `packages/<vault>/` | 每次编译的最终正文、依赖指纹和诊断记录。默认新建，不覆盖历史交付 |
 | `state/<vault>/`（M1.4 起） | 未审核的任务交接单，独占新建、不覆盖，随 Vault 同步，不进索引和 L1 |
-| `operations/<vault>/`（M1.2 起） | review 审批的本地恢复记录，不进 Git、索引或上下文，未完成时阻止受影响的编译 |
+| `operations/<vault>/`、`operations/<vault>.lock` | review 审批的本地恢复记录和 Vault 互斥锁，不进 Git、索引或上下文，记录未清除时阻止编译与新的审批 |
 
 ### 模块职责
 
@@ -78,6 +78,7 @@ flowchart TD
 | `distiller.py`、`llm.py` | 处理课程、对话、项目文档，统一执行模型调用策略 | 只允许蒸馏与 L3 调用模型处理原资料，禁止静默外发 |
 | `compiler.py` | 解析 Recipe，选择资产，调度 L2 或 L3，汇总 Debugger | CLI 和 MCP 共用同一个编译过程 |
 | `tokenizer.py`、`renderer.py` | 估算 Token、转义动态文本、按协议渲染正文 | 默认 cl100k_base，最终整包复核 |
+| `review.py`、`operations.py`、`yamledit.py` | 草稿审批、互斥锁与恢复记录、保留原文的 YAML 标量替换 | 仅 CLI 提供，要求真实终端，MCP 不导入。确认先于写入，写前复核全部输入 |
 | `formats.py`、`doctor.py` | 声明各类文件支持的 `format_version` 区间，执行只读体检 | 高于上限 fail-closed 并提示升级。体检用只读连接，不联网、不建文件、不修复 |
 
 入口依赖业务模块，业务模块依赖模型、权限和存储接口。底层模块不反向调用 CLI，也不读取客户端传入的 Vault。核心调用形式为 `compile_context(binding, request) -> CompileResult`，binding 由进程内部创建，独立于可序列化的 CompileRequest。

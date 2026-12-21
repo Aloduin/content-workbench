@@ -20,6 +20,7 @@ from .exceptions import UnsupportedFormatError, VaultAccessError, WorkbenchError
 from .formats import effective_version
 from .indexer import asset_files, digest, history_link_error, parse, sources
 from .models import FOLDERS, HistoryAsset, RecipeAsset
+from .operations import describe_pending
 from .tokenizer import DEFAULT_TOKENIZER_ID, check_tokenizer_offline
 from .vault import Binding, checked_path
 
@@ -243,15 +244,14 @@ def _check_index(binding: Binding, scanned: dict[str, str] | None, add) -> None:
 
 
 def _check_operations(binding: Binding, add) -> None:
-    folder = checked_path(binding.home, f"operations/{binding.vault}")
-    if folder.is_dir():
-        pending = sorted(child.name for child in folder.iterdir())
-        if pending:
-            add(
-                "error",
-                "operation_incomplete",
-                "unfinished review operation(s): " + ", ".join(pending),
-            )
+    lines = describe_pending(binding)
+    if lines:
+        add(
+            "error",
+            "operation_incomplete",
+            "unfinished review operation(s); compile and review are blocked. "
+            "Recover by hand per docs/phase-2.md:\n  " + "\n  ".join(lines),
+        )
 
 
 def _check_tokenizer(add) -> None:

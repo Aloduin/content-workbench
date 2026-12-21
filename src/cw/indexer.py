@@ -24,6 +24,7 @@ from .models import (
     Reusable,
     load_asset,
 )
+from .operations import vault_lock
 from .tokenizer import DEFAULT_TOKENIZER_ID, estimate_tokens
 from .vault import Binding, checked_path
 
@@ -241,6 +242,12 @@ def insert_asset(
 
 
 def index(binding: Binding, rebuild: bool = False, *, list_docs: bool = False) -> dict:
+    """Refresh the index under the Vault lock (re-entrant inside a review)."""
+    with vault_lock(binding):
+        return _index(binding, rebuild, list_docs=list_docs)
+
+
+def _index(binding: Binding, rebuild: bool, *, list_docs: bool) -> dict:
     owners = [binding.vault] + (["shared"] if binding.shared_skills else [])
     counts = {"assets": 0, "documents": 0, "updated": 0}
     with database(binding.home) as db:

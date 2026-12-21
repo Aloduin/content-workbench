@@ -10,6 +10,18 @@ class UnsupportedFormatError(WorkbenchError):
     """A file declares a format_version this cw build cannot read safely."""
 
 
+class ReviewError(WorkbenchError):
+    """A review request that is not allowed or whose inputs changed."""
+
+
+class OperationBusyError(WorkbenchError):
+    """Another process holds the Vault lock."""
+
+
+class OperationPendingError(WorkbenchError):
+    """An earlier multi-file operation did not finish."""
+
+
 class RemotePolicyError(VaultAccessError):
     """A denied or unconfirmed remote LLM call."""
 

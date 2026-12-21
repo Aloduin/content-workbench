@@ -32,6 +32,7 @@ from .models import (
     Text,
     load_asset,
 )
+from .operations import ensure_no_pending
 from .renderer import (
     escape_xml_text,
     render_background_item,
@@ -319,6 +320,7 @@ def compile_context(
     confirm: ConfirmCallback | None = None,
 ) -> CompileResult:
     """Compile an L1 + L2/L3 Context Package with strict Vault isolation and budget control."""
+    ensure_no_pending(binding)
     settings = load_settings(binding.home)
     tokenizer_id = DEFAULT_TOKENIZER_ID
     excluded: list[DebuggerItem] = []
