@@ -134,6 +134,10 @@ class _JudgePayload(BaseModel):
     rationale: Text
 
 
+def default_suite_path(skill_id: str) -> Path:
+    return Path("tests/skill_evals") / f"{skill_id}.yaml"
+
+
 def load_eval_suite(suite_path: Path) -> tuple[SkillEvalSuite, str]:
     if not suite_path.is_file():
         raise WorkbenchError(f"Skill evaluation suite not found: {suite_path}")

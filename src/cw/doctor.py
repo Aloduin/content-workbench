@@ -20,6 +20,7 @@ from .exceptions import UnsupportedFormatError, VaultAccessError, WorkbenchError
 from .formats import effective_version
 from .indexer import asset_files, digest, history_link_error, parse, sources
 from .models import FOLDERS, HistoryAsset, RecipeAsset
+from .operations import describe_pending
 from .tokenizer import DEFAULT_TOKENIZER_ID, check_tokenizer_offline
 from .vault import Binding, checked_path
 
@@ -81,7 +82,6 @@ def _check_assets(binding: Binding, add) -> dict[str, str] | None:
     known: dict[tuple[str, str], tuple[str, str | None]] = {}
     histories: list[HistoryAsset] = []
     recipes: list[tuple[str, RecipeAsset]] = []
-    active_histories: dict[str, list[str]] = defaultdict(list)
     versions: Counter[str] = Counter()
     clean = True
     for owner in owners:
@@ -128,10 +128,24 @@ def _check_assets(binding: Binding, add) -> dict[str, str] | None:
                 recipes.append((owner, asset))
             elif isinstance(asset, HistoryAsset):
                 histories.append(asset)
-                if asset.status == "active":
-                    active_histories[asset.project].append(asset.id)
     summary = ", ".join(f"{k}={v}" for k, v in sorted(versions.items())) or "none"
     add("info", "format_versions", f"asset format versions: {summary}")
+    check_asset_graph(binding, known, histories, recipes, add)
+    return hashes if clean else None
+
+
+def check_asset_graph(
+    binding: Binding,
+    known: dict,
+    histories: list[HistoryAsset],
+    recipes: list[tuple[str, RecipeAsset]],
+    add,
+) -> None:
+    """Check references against either an on-disk or a projected asset inventory."""
+    active_histories = defaultdict(list)
+    for history in histories:
+        if history.status == "active":
+            active_histories[history.project].append(history.id)
     for project, ids in sorted(active_histories.items()):
         if len(ids) > 1:
             add(
@@ -151,7 +165,6 @@ def _check_assets(binding: Binding, add) -> dict[str, str] | None:
                     f"history '{history.id}' has invalid previous_snapshot_id '{previous}'",
                 )
     _check_recipes(binding, recipes, known, add)
-    return hashes if clean else None
 
 
 def _check_recipes(binding, recipes, known, add) -> None:
@@ -243,15 +256,14 @@ def _check_index(binding: Binding, scanned: dict[str, str] | None, add) -> None:
 
 
 def _check_operations(binding: Binding, add) -> None:
-    folder = checked_path(binding.home, f"operations/{binding.vault}")
-    if folder.is_dir():
-        pending = sorted(child.name for child in folder.iterdir())
-        if pending:
-            add(
-                "error",
-                "operation_incomplete",
-                "unfinished review operation(s): " + ", ".join(pending),
-            )
+    lines = describe_pending(binding)
+    if lines:
+        add(
+            "error",
+            "operation_incomplete",
+            "unfinished review operation(s); compile and review are blocked. "
+            "Recover by hand per docs/phase-2.md:\n  " + "\n  ".join(lines),
+        )
 
 
 def _check_tokenizer(add) -> None:

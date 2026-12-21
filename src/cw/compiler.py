@@ -32,6 +32,7 @@ from .models import (
     Text,
     load_asset,
 )
+from .operations import stable_vault
 from .renderer import (
     escape_xml_text,
     render_background_item,
@@ -327,7 +328,7 @@ def compile_context(
     l3_result: L3DigestResult | None = None
     l3_manifests: list[DocumentManifest] = []
 
-    with database(binding.home) as db:
+    with stable_vault(binding), database(binding.home) as db:
         # Step 1: Load optional Recipe and determine effective target / route / budget.
         recipe: RecipeAsset | None = None
         recipe_hash: str | None = None
@@ -643,7 +644,10 @@ def compile_context(
                     related_ids=[i.doc_id for i in req_l2],
                 )
 
-        if use_l3_block:
+    # All L1/Recipe inputs are materialized. Never hold the approval lock
+    # while awaiting a provider or remote disclosure confirmation.
+    if use_l3_block:
+        with database(binding.home) as db:
             l3_available = min(budget.l3_digest_max, available_content - req_l1_tokens)
             l3_prompt_ver = (
                 recipe.l3_policy.prompt_version
