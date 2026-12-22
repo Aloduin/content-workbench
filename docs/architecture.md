@@ -62,7 +62,7 @@ flowchart TD
 | `templates/` | 蒸馏与摘要 Prompt。缓存指纹同时包含版本和实际内容哈希 |
 | `index/context.db` | 资产元数据、FTS5、Manifest、L3 缓存。重建一个 Vault 时保留另一 Vault 的私有记录 |
 | `packages/<vault>/` | 每次编译的最终正文、依赖指纹和诊断记录。默认新建，不覆盖历史交付 |
-| `state/<vault>/`（M1.4 起） | 未审核的任务交接单，独占新建、不覆盖，随 Vault 同步，不进索引和 L1 |
+| `state/<vault>/` | 未审核的任务交接单，独占新建、不覆盖，随 Vault 同步，不进索引和 L1 |
 | `operations/<vault>/`、`operations/<vault>.lock` | review 审批的本地恢复记录和 Vault 互斥锁，不进 Git、索引或上下文，未完成记录阻止编译、搜索、普通索引与新的审批。手工修复后仅允许交互确认的 `cw index --rebuild --recover` 重建索引 |
 
 ### 模块职责
@@ -80,6 +80,7 @@ flowchart TD
 | `tokenizer.py`、`renderer.py` | 估算 Token、转义动态文本、按协议渲染正文 | 默认 cl100k_base，最终整包复核 |
 | `review.py`、`operations.py`、`yamledit.py` | 草稿审批、互斥锁与恢复记录、保留原文的 YAML 标量替换 | 仅 CLI 提供，要求真实终端，MCP 不导入。确认先于写入，写前复核全部输入 |
 | `project.py` | 读取 `.cw/project.yaml`、解析逻辑任务与 `task_key`、生成目录 slug | 声明按不可信输入处理，不授予权限，`vault` 与绑定不符时拒绝。只读，仅以参数列表调用 `git rev-parse` |
+| `handoff.py`、`redaction.py` | 交接单写入、读取复核与冲突检测，写前脱敏 | 交接单按不可信数据处理，不进索引和 L1。任务锁文件位于 `operations/<vault>/` 之外 |
 | `formats.py`、`doctor.py` | 声明各类文件支持的 `format_version` 区间，执行只读体检 | 高于上限 fail-closed 并提示升级。体检用只读连接，不联网、不建文件、不修复 |
 
 入口依赖业务模块，业务模块依赖模型、权限和存储接口。底层模块不反向调用 CLI，也不读取客户端传入的 Vault。核心调用形式为 `compile_context(binding, request) -> CompileResult`，binding 由进程内部创建，独立于可序列化的 CompileRequest。

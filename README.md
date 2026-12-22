@@ -38,7 +38,7 @@ uv run cw search "技术文档" --vault personal
 uv run cw doctor --vault work
 ```
 
-首次索引资产时，tiktoken 可能联网下载公共 `cl100k_base` 词表，资料内容在本地处理。离线环境请先在联网环境用相同版本的 tiktoken 准备缓存并设置 `TIKTOKEN_CACHE_DIR`。示例在 work 命中 bg-demo，personal 无法读取它。`cw doctor` 只读检查资产格式版本、索引、重复 ID、同项目多个 active History、未完成审批记录和离线词表，退出码 0 表示通过或仅有警告，1 表示数据错误，2 表示用法或配置错误。详见 [Phase 1 使用与验证](docs/phase-1.md)。
+首次索引资产时，tiktoken 可能联网下载公共 `cl100k_base` 词表，资料内容在本地处理。离线环境请先在联网环境用相同版本的 tiktoken 准备缓存并设置 `TIKTOKEN_CACHE_DIR`。示例在 work 命中 bg-demo，personal 无法读取它。`cw doctor` 只读检查资产格式版本、索引、重复 ID、同项目多个 active History、未完成审批记录、交接单和离线词表，退出码 0 表示通过或仅有警告，1 表示数据错误，2 表示用法或配置错误。详见 [Phase 1 使用与验证](docs/phase-1.md)。
 
 ## 文档导航
 
@@ -64,8 +64,8 @@ V1.1、已采纳的 V1.2 与 V1.3 增量修订共同构成当前实施基线。�
 
 | 阶段 | 状态 |
 | --- | --- |
-| M1.1 格式版本与只读 doctor、M1.2 `cw review`（互斥审批与中断恢复）、M1.3 `.cw/project.yaml` 与逻辑任务 | 已实现（未发布） |
-| M1.4 工作状态层、M1.5 会话导入、M1.6 state promote 与 from-session、M1.7 MCP 交接工具与客户端接入、M1.8 恢复与验收 | 待实现 |
+| M1.1 格式版本与只读 doctor、M1.2 `cw review`（互斥审批与中断恢复）、M1.3 `.cw/project.yaml` 与逻辑任务、M1.4 工作状态层（交接单，尚无命令行与 MCP 写入入口） | 已实现（未发布） |
+| MCP 交接工具与基础客户端配置（自 M1.7 提前）、M1.5 会话导入、M1.6 state promote 与 from-session、M1.7 经核实的 Hook、M1.8 恢复与验收 | 待实现 |
 
 未实现阶段的命令和配置不属于现行行为。`sources/` 对所有现有入口仍严格只读，M1.5 的 `cw import-session` 合入后才会成为唯一的独占新建例外。
 

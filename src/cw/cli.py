@@ -497,6 +497,12 @@ def compose(
         ),
     ] = None,
     export: Annotated[Path | None, typer.Option("--export")] = None,
+    work_state: Annotated[
+        str,
+        typer.Option(
+            "--work-state", help="on or off: add the task's unreviewed handoff note."
+        ),
+    ] = "on",
     copy: Annotated[
         bool,
         typer.Option("--copy", help="Copy rendered_context to system clipboard."),
@@ -511,6 +517,8 @@ def compose(
         raise typer.BadParameter("Expected mcp_agent or web_chat")
     if l3_mode is not None and l3_mode not in ("off", "auto", "force"):
         raise typer.BadParameter("Expected off, auto or force")
+    if work_state not in ("on", "off"):
+        raise typer.BadParameter("Expected --work-state on or off")
     try:
         binding = bind(workspace(home), vault)
         req = compiler.CompileRequest(
@@ -523,6 +531,7 @@ def compose(
             token_budget=token_budget,
             project_dir=project_dir or Path.cwd(),
             task=task_name,
+            include_work_state=work_state == "on",
         )
         result = compiler.compile_context(binding, req, confirm=confirm_remote)
         export_info: dict[str, object] | None = None
@@ -596,6 +605,12 @@ def compose(
         if dbg.project["diagnostics"]:
             parts.append("diagnostics=" + ",".join(dbg.project["diagnostics"]))  # type: ignore[arg-type]
         console.print("Project: " + " | ".join(parts))
+    included = len(dbg.work_state.get("included", []))  # type: ignore[arg-type]
+    state = [f"{included} included"] if included else []
+    if dbg.work_state.get("diagnostics"):
+        state.append(",".join(dbg.work_state["diagnostics"]))  # type: ignore[arg-type]
+    if state:
+        console.print("Work state: " + "; ".join(state))
     if export_info is not None:
         console.print(f"Exported: {export_info['exported_path']}")
     if clipboard_info is not None:

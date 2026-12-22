@@ -975,3 +975,10 @@ def test_unusable_cw_entry_cannot_shadow_declaration(repo):
     (sub / ".cw").touch()
     with pytest.raises(ProjectError):
         project.resolve("work", sub)
+
+
+def test_deeply_nested_declaration_is_rejected_not_a_crash(repo):
+    target = declare(repo)
+    target.write_text("a: " + "[" * 2000 + "]" * 2000, encoding="utf8")
+    with pytest.raises(ProjectError):
+        project.load_declaration(repo)

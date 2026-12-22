@@ -1,6 +1,6 @@
 # Phase 3 L1 + L2 编译器、文档解析与按需读取
 
-> [V1.3](spec-v1.3-proposal.md) 已采纳。项目声明与逻辑任务（M1.3）已实现，见 §5；工作状态区块待 M1.4 实现，当前编译尚无该区块。§03–04 将按显式任务或 Git 分支选择交接单，在参考资料与当前任务之间插入未审核工作状态。单份写入上限与整层编译上限分别计算，均不得挤占必需内容。
+> [V1.3](spec-v1.3-proposal.md) 已采纳。项目声明与逻辑任务（M1.3）见 §5，工作状态区块（M1.4）见 §6。
 
 Phase 3 在 Phase 1–2 基线上新增了统一 Token 估算器、四种原始文档解析器、L2 Manifest 缓存与 `read_doc` 按需读取、安全 XML 渲染器，以及完整的 L1 + L2 Context Compiler（`cw compose` 与 `cw read-doc`）。
 
@@ -81,4 +81,18 @@ uv run cw compose --vault work --task "继续上次的任务" --project-dir ../r
 | 声明无效，或 `vault` 与 `--vault` 不符 | 拒绝编译，不会切换 Vault |
 | 显式任务名为空或非法 | 报错，不回退到分支名 |
 
-任务名规则：非空且无首尾空白，不超过 200 字符，各段不得为空、`.` 或 `..`，禁止绝对路径、反斜杠、控制和不可见字符及 `%XX` 编码。`task_key` 为 `project/task`，项目由声明决定，调用方不能指定其他项目。M1.3 中任务只影响 Debugger 记录，不改变上下文包内容，交接单随 M1.4 注入。
+任务名规则：非空且无首尾空白，不超过 200 字符，各段不得为空、`.` 或 `..`，禁止绝对路径、反斜杠、控制和不可见字符及 `%XX` 编码。`task_key` 为 `project/task`，项目由声明决定，调用方不能指定其他项目。任务决定注入哪份交接单，见 §6。
+
+## 6. 工作状态层（交接单）
+
+能确定 `task_key` 时，编译默认读取该任务最新的未过期交接单，放在参考资料与 `<current_task>` 之间的 `<work_state trust_level="unreviewed_work_state">` 中，`<methodology_skills>` 仍是最后区块。`cw compose --work-state off` 或 MCP `include_work_state=false` 关闭。交接单未经审核，不进索引、检索和 L1。
+
+```yaml
+# config/settings.yaml，以下为默认值
+work_state: {ttl_days: 14, max_notes: 1, max_tokens_per_note: 1000, max_tokens_total: 1000}
+redaction: {extra_patterns: []}
+```
+
+分配次序为必需 L1、必需参考内容、交接单、其他可选项。交接单按新到旧整份纳入或整份排除。Debugger 的 `work_state.diagnostics` 可能为 `disabled`、`no_project`、`no_task_key`、`expired`、`budget_exceeded`、`invalid`（文件损坏或版本过高，已忽略）、`source_unavailable`（会话引用在 M1.5 前无法核验）。链接、多硬链接文件或路径形态的 `session_ref` 会使编译失败。`created_at` 超前两天以上或有效期超过 3650 天的文件按损坏处理。读取时会再次脱敏，手工或同步写入的疑似密钥不进入上下文包，并给出警告。写入要求单份不超过 `max_tokens_per_note`，且连同外层标签不超过 `max_tokens_total`。
+
+写入入口（`record_handoff`）在下一阶段提供。写入时先脱敏，再在任务锁内核对 `previous_handoff_id`；脱敏不保证清除全部敏感信息，`state/` 随 Vault 同步前应抽查。

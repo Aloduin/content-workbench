@@ -17,6 +17,7 @@ from .cache import L3DigestResult, generate_or_load_l3_digest
 from .config import load_settings
 from .database import database
 from .exceptions import TokenBudgetError, VaultAccessError, WorkbenchError
+from .handoff import StoredNote, load_task_notes
 from .indexer import VISIBLE, digest, permissions
 from .llm import ConfirmCallback, LLMClient
 from .manifest import PARSER_VERSIONS, DocumentManifest, get_or_build_manifest
@@ -33,23 +34,25 @@ from .models import (
     load_asset,
 )
 from .operations import stable_vault
-from .project import resolve
+from .project import NO_PROJECT, NO_TASK_KEY, ProjectContext, resolve
 from .renderer import (
     escape_xml_text,
     render_background_item,
     render_context_package,
     render_current_task,
     render_empty_wrapper,
+    render_handoff_item,
     render_history_item,
     render_manifest_item,
     render_security_notice,
     render_skill_item,
+    render_work_state,
 )
 from .tokenizer import DEFAULT_TOKENIZER_ID, estimate_tokens
 from .vault import Binding, checked_path, is_draft_history_path
 
-COMPILER_VERSION = "1.2.0"
-OUTPUT_SCHEMA_VERSION = "1.2.0"
+COMPILER_VERSION = "1.3.0"
+OUTPUT_SCHEMA_VERSION = "1.3.0"
 
 
 class CompileRequest(BaseModel):
@@ -65,6 +68,7 @@ class CompileRequest(BaseModel):
     # Omitted directories use the working directory at compile time.
     project_dir: Path | None = None
     task: str | None = None
+    include_work_state: bool = True
 
 
 class DebuggerItem(BaseModel):
@@ -73,7 +77,7 @@ class DebuggerItem(BaseModel):
     id: str
     vault: str | None = None
     title: str | None = None
-    layer: Literal["L1", "L2", "L3", "TASK", "SYSTEM"]
+    layer: Literal["L1", "L2", "L3", "WORK_STATE", "TASK", "SYSTEM"]
     included: bool
     reason: str
     token_count: int | None = None
@@ -98,6 +102,7 @@ class DebuggerReport(BaseModel):
     versions: dict[str, object]
     warnings: list[str]
     project: dict[str, object] = Field(default_factory=dict)
+    work_state: dict[str, object] = Field(default_factory=dict)
 
 
 class CompileResult(BaseModel):
@@ -295,6 +300,7 @@ def _save_context_package(
         "output_schema_version": OUTPUT_SCHEMA_VERSION,
         "assets": assets_meta,
         "sources": sources_meta,
+        "work_state": debugger.work_state.get("included", []),
     }
     if l3_result is not None:
         frontmatter["llm"] = {
@@ -314,6 +320,58 @@ def _save_context_package(
     with path.open("x", encoding="utf-8") as stream:
         stream.write(f"---\n{header}---\n{rendered_context}\n")
     return rel
+
+
+def _load_work_state(
+    binding: Binding,
+    request: CompileRequest,
+    project_ctx: ProjectContext,
+    max_notes: int,
+    excluded: list[DebuggerItem],
+    warnings: list[str],
+) -> tuple[list[StoredNote], list[str]]:
+    """Newest usable handoff notes for the task, plus why any were left out."""
+    if not request.include_work_state:
+        return [], ["disabled"]
+    declaration, task = project_ctx.declaration, project_ctx.task
+    if declaration is None:
+        return [], [NO_PROJECT]
+    if task is None or task.task is None:
+        return [], [NO_TASK_KEY]
+    found = load_task_notes(binding, declaration.project, task.task)
+    diagnostics: list[str] = []
+    for stored in found.expired:
+        excluded.append(_note_item(stored, included=False, reason="expired"))
+    if found.expired:
+        diagnostics.append("expired")
+    bad = [*found.invalid, *found.unsupported]
+    if bad:
+        diagnostics.append("invalid")
+        warnings.extend(f"Ignored handoff note {line}" for line in bad)
+    notes = found.valid[:max_notes]
+    warnings.extend(
+        f"Sensitive text in handoff note {s.note.id} was redacted on read"
+        for s in notes
+        if s.redacted
+    )
+    if any(s.note.session_ref for s in notes):
+        # Snapshot verification arrives with session import (M1.5).
+        diagnostics.append("source_unavailable")
+    return notes, diagnostics
+
+
+def _note_item(
+    stored: StoredNote, *, included: bool, reason: str, tokens: int | None = None
+) -> DebuggerItem:
+    return DebuggerItem(
+        id=stored.note.id,
+        title=f"{stored.note.tool} {stored.note.created_at.isoformat()}",
+        layer="WORK_STATE",
+        included=included,
+        reason=reason,
+        token_count=tokens,
+        content_hash=stored.content_hash,
+    )
 
 
 def compile_context(
@@ -341,6 +399,10 @@ def compile_context(
         request.recipe_id is None and project_ctx.default_recipe is not None
     )
     recipe_id = project_ctx.default_recipe if recipe_from_project else request.recipe_id
+
+    notes, note_diagnostics = _load_work_state(
+        binding, request, project_ctx, settings.work_state.max_notes, excluded, warnings
+    )
 
     with stable_vault(binding), database(binding.home) as db:
         # Step 1: Load optional Recipe and determine effective target / route / budget.
@@ -706,8 +768,32 @@ def compile_context(
     used_l1 = req_l1_tokens
     used_l2 = req_l2_tokens
     optional_selection_order: list[
-        tuple[Literal["L1", "L2"], _LoadedL1 | _LoadedL2]
+        tuple[Literal["L1", "L2", "WORK_STATE"], _LoadedL1 | _LoadedL2 | StoredNote]
     ] = []
+
+    # Whole notes, newest first; the layer total includes the outer XML.
+    selected_notes: list[StoredNote] = []
+    used_work_state = 0
+    for stored in notes:
+        candidate_tokens = estimate_tokens(
+            render_work_state(
+                [render_handoff_item(s.note) for s in (*selected_notes, stored)]
+            ),
+            tokenizer_id,
+        )
+        remaining_total = available_content - used_l1 - used_l2 - used_l3
+        if (
+            candidate_tokens <= settings.work_state.max_tokens_total
+            and candidate_tokens <= remaining_total
+        ):
+            selected_notes.append(stored)
+            used_work_state = candidate_tokens
+            optional_selection_order.append(("WORK_STATE", stored))
+        else:
+            excluded.append(
+                _note_item(stored, included=False, reason="budget_exceeded")
+            )
+            note_diagnostics.append("budget_exceeded")
 
     optional_candidates: list[
         tuple[int, int, int, Literal["L1", "L2"], _LoadedL1 | _LoadedL2]
@@ -723,7 +809,9 @@ def compile_context(
     optional_candidates.sort(key=lambda t: (t[0], t[1], t[2]))
 
     for _, _, _, layer_tag, candidate in optional_candidates:
-        remaining_total = available_content - used_l1 - used_l2 - used_l3
+        remaining_total = (
+            available_content - used_l1 - used_l2 - used_l3 - used_work_state
+        )
         if layer_tag == "L1":
             assert isinstance(candidate, _LoadedL1)
             if (
@@ -799,13 +887,31 @@ def compile_context(
             task_prompt=request.task_prompt,
             output_requirements=output_requirements,
             skill_blocks=skills,
+            work_state_blocks=[render_handoff_item(s.note) for s in selected_notes],
         )
 
     rendered_context = _render_current()
     final_tokens = estimate_tokens(rendered_context, tokenizer_id)
     while final_tokens > budget.total and optional_selection_order:
         layer_tag, dropped = optional_selection_order.pop()
-        if layer_tag == "L1":
+        if layer_tag == "WORK_STATE":
+            assert isinstance(dropped, StoredNote)
+            selected_notes.remove(dropped)
+            used_work_state = (
+                estimate_tokens(
+                    render_work_state(
+                        [render_handoff_item(s.note) for s in selected_notes]
+                    ),
+                    tokenizer_id,
+                )
+                if selected_notes
+                else 0
+            )
+            excluded.append(
+                _note_item(dropped, included=False, reason="budget_exceeded")
+            )
+            note_diagnostics.append("budget_exceeded")
+        elif layer_tag == "L1":
             assert isinstance(dropped, _LoadedL1)
             selected_l1.remove(dropped)
             used_l1 -= dropped.tokens
@@ -884,6 +990,15 @@ def compile_context(
                 content_hash=item.content_hash,
                 provenance=audit["provenance"],
                 publication_id=audit["publication_id"],
+            )
+        )
+    for stored in selected_notes:
+        included_items.append(
+            _note_item(
+                stored,
+                included=True,
+                reason="unreviewed_work_state",
+                tokens=estimate_tokens(render_handoff_item(stored.note), tokenizer_id),
             )
         )
     references: list[dict[str, object]] = []
@@ -972,6 +1087,8 @@ def compile_context(
             "l2_manifest_max": budget.l2_manifest_max,
             "l3_tokens": used_l3,
             "l3_digest_max": budget.l3_digest_max,
+            "work_state_tokens": used_work_state,
+            "work_state_max": settings.work_state.max_tokens_total,
             "final_tokens": final_tokens,
         },
         included=included_items,
@@ -981,6 +1098,18 @@ def compile_context(
         versions=versions_info,
         warnings=warnings,
         project=project_ctx.report(recipe_applied=recipe_from_project),
+        work_state={
+            "included": [
+                {
+                    "id": s.note.id,
+                    "tool": s.note.tool,
+                    "created_at": s.note.created_at.isoformat(),
+                    "content_hash": s.content_hash,
+                }
+                for s in selected_notes
+            ],
+            "diagnostics": list(dict.fromkeys(note_diagnostics)),
+        },
     )
 
     compiled_at = datetime.now(UTC).isoformat()

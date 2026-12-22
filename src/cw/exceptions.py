@@ -30,6 +30,18 @@ class OperationPendingError(WorkbenchError):
     """An earlier multi-file operation did not finish."""
 
 
+class HandoffError(WorkbenchError):
+    """A handoff note that cannot be written or read."""
+
+
+class HandoffConflictError(HandoffError):
+    """The predecessor no longer matches the latest note of the task."""
+
+    def __init__(self, message: str, *, latest_id: str | None) -> None:
+        super().__init__(message)
+        self.latest_id = latest_id
+
+
 class RemotePolicyError(VaultAccessError):
     """A denied or unconfirmed remote LLM call."""
 

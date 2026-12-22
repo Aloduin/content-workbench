@@ -246,7 +246,7 @@ def load_declaration(directory: Path) -> ProjectDeclaration:
         raise ProjectError(f".cw/project.yaml exceeds {MAX_DECLARATION_BYTES} bytes")
     try:
         data = parse_yaml(raw.decode("utf-8-sig"))
-    except (ValueError, yaml.YAMLError) as exc:
+    except (ValueError, yaml.YAMLError, RecursionError) as exc:
         raise ProjectError(f".cw/project.yaml is not valid UTF-8 YAML: {exc}") from exc
     if not isinstance(data, dict):
         raise ProjectError(".cw/project.yaml must be a mapping")

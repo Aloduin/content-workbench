@@ -177,7 +177,7 @@ def test_l3_web_chat_cache_isolation_and_invalidation(home, monkeypatch):
     monkeypatch.undo()
 
     # 7. Changing compiler version or token_budget (effective l3 budget) invalidates cache
-    monkeypatch.setattr(compiler, "COMPILER_VERSION", "1.3.0")
+    monkeypatch.setattr(compiler, "COMPILER_VERSION", "9.9.9")
     r_comp = compile_context(work, req, client=client)
     assert r_comp.debugger.cache["l3_cache_hit"] is False
     monkeypatch.undo()
