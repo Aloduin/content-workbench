@@ -1,9 +1,16 @@
 import os
+import re
 from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+)
 
 from .exceptions import VaultAccessError
 from .llm import DEFAULT_TEMPLATES, LLMSettings
@@ -22,10 +29,41 @@ class Registration(BaseModel):
     require_confirmation_for_remote: bool | None = None
 
 
+class WorkState(BaseModel):
+    """Limits for unreviewed handoff notes (V1.3 §04)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ttl_days: int = Field(default=14, strict=True, gt=0, le=3650)
+    max_notes: int = Field(default=1, strict=True, ge=1, le=3)
+    max_tokens_per_note: int = Field(default=1000, strict=True, gt=0)
+    max_tokens_total: int = Field(default=1000, strict=True, gt=0)
+
+
+class Redaction(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    extra_patterns: list[str] = Field(default_factory=list)
+
+    @field_validator("extra_patterns")
+    @classmethod
+    def _usable(cls, values: list[str]) -> list[str]:
+        for value in values:
+            try:
+                pattern = re.compile(value)
+            except re.error as exc:
+                raise ValueError("invalid redaction pattern") from exc
+            if pattern.search("") is not None:
+                raise ValueError("redaction patterns must not match empty text")
+        return values
+
+
 class Settings(BaseModel):
     default_vault: Literal["personal", "work"] | None = None
     vaults: dict[str, Registration]
     llm: LLMSettings = Field(default_factory=LLMSettings)
+    work_state: WorkState = Field(default_factory=WorkState)
+    redaction: Redaction = Field(default_factory=Redaction)
 
 
 def workspace(home: Path | None = None) -> Path:
@@ -50,6 +88,7 @@ def initialize(home: Path) -> None:
                 f"packages/{vault}",
                 f"packages/{vault}/skill_evals",
                 f"sources/{vault}/conversations",
+                f"state/{vault}",
             ]
         )
     for scope in (*VAULTS, "shared"):
@@ -95,7 +134,8 @@ def initialize(home: Path) -> None:
                 },
             },
             "tokenizer": {"default_encoding": "cl100k_base"},
-            "compiler": {"version": "1.2.0", "default_token_budget": 8000},
+            "compiler": {"version": "1.3.0", "default_token_budget": 8000},
+            "work_state": WorkState().model_dump(),
         }
         with config.open("x", encoding="utf8") as out:
             yaml.safe_dump(defaults, out, sort_keys=False)

@@ -6,6 +6,12 @@
 
 ### 新增功能
 
+- **M1.4 · 工作状态层（交接单）**（V1.3 §04）
+  - 新增 `state/<vault>/<项目 slug>/<任务 slug>/` 交接单：独占新建、不覆盖，不进索引、检索、L1 和 review。写入在任务级跨进程锁内核对 `previous_handoff_id`，不一致返回 `handoff_conflict`，读者看不到半份文件。
+  - 新增共用脱敏器，写入前替换私钥、常见密钥与 Token、JWT、URL 凭据、`.env` 样式赋值和用户主目录路径，只报告命中次数。`settings.yaml` 可用 `redaction.extra_patterns` 追加规则。脱敏是尽力而为。
+  - 编译在参考资料与 `<current_task>` 之间加入 `<work_state trust_level="unreviewed_work_state">`。预算次序为必需 L1、必需参考内容、交接单、其他可选项，整份纳入或排除。`settings.yaml` 的 `work_state` 可调 `ttl_days`（14）、`max_notes`（1，最多 3）、`max_tokens_per_note` 与 `max_tokens_total`（均为 1000）。
+  - 新增 `cw compose --work-state on|off`、MCP `compile_context` 的 `include_work_state`。Debugger 与上下文包记录纳入的交接单 ID、tool、时间和内容哈希及排除原因。`cw doctor` 统计过期交接单，报告损坏或版本过高的文件。
+  - 本阶段只提供内部写入接口，命令行和 MCP 尚无写入入口，`record_handoff` / `get_work_state` 在下一阶段提供。带 `session_ref` 的交接单在 M1.5 前标记 `source_unavailable`，不渲染引用。
 - **M1.3 · 项目声明与逻辑任务**（V1.3 §03）
   - 修复项目目录联接、空 `.cw/` 遮挡父级声明、Windows 盘符任务名和 Git 环境变量影响分支选择的问题。读取时校验声明路径与已打开文件的身份。
   - Python 编译入口默认检查当前目录，MCP 在创建时固定查找目录。`doctor` 按结构化错误码区分声明、版本和 Vault 错误。指定目录不存在或为文件时返回 `project_directory_invalid`（退出码 2），无法读取目录时返回 `project_directory_unavailable`（退出码 1）。
@@ -31,6 +37,7 @@
 
 ### 兼容性
 
+- M1.4：`compiler_version` 与 `output_schema_version` 升为 `1.3.0`，旧 L3 缓存随指纹失效；`security_notice` 增加工作状态说明，固定开销略有增加。能确定 `task_key` 且存在交接单时默认注入。`cw init` 补建 `state/`。写有 `work_state`、`redaction` 的配置仍可被旧版读取。
 - M1.3：`cw compose` 与 `cw doctor` 缺省以当前目录查找 `.cw/project.yaml`，未放置该文件的仓库行为不变；放置了无效声明或 Vault 不符的声明时，编译被拒绝。V1.3 §03 把 compose 的逻辑任务参数写作 `--task`，与既有的任务描述 `--task` 冲突，实现采用 `--task-name`，`--task` 保持原义。
 - 新增 `format_version` 字段后，v0.1.0 的旧版 cw 会拒绝显式写入该字段的文件。现有资产默认不写该字段，不受影响。索引结构版本保持 `2`，无需重建。
 

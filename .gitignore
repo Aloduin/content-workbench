@@ -12,6 +12,9 @@ build/
 *.db
 *.db-*
 /.cw*/
+!/.cw/
+/state/
+/operations/
 /sources/
 /vaults/
 /packages/

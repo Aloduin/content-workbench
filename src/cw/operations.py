@@ -59,6 +59,17 @@ def sha(data: bytes | None) -> str | None:
 
 
 @contextmanager
+def file_lock(path: Path) -> Iterator[None]:
+    """Non-blocking exclusive OS lock on ``path``; OSError when it is held."""
+    with path.open("a+b") as handle:
+        _try_lock(handle)
+        try:
+            yield
+        finally:
+            _unlock(handle)
+
+
+@contextmanager
 def vault_lock(binding: Binding) -> Iterator[None]:
     """Only the owning thread may re-enter. All other callers take the OS lock."""
     key = (os.getpid(), binding.home, binding.vault)
@@ -69,20 +80,20 @@ def vault_lock(binding: Binding) -> Iterator[None]:
     folder = checked_path(binding.home, "operations")
     folder.mkdir(exist_ok=True)
     path = checked_path(binding.home, f"operations/{binding.vault}.lock")
-    with path.open("a+b") as handle:
-        try:
-            _try_lock(handle)
-        except OSError as exc:
-            raise OperationBusyError(
-                f"Another cw operation holds the '{binding.vault}' lock. "
-                "Wait for it to finish and retry."
-            ) from exc
-        held.add(key)
-        try:
-            yield
-        finally:
-            held.discard(key)
-            _unlock(handle)
+    lock = file_lock(path)
+    try:
+        lock.__enter__()
+    except OSError as exc:
+        raise OperationBusyError(
+            f"Another cw operation holds the '{binding.vault}' lock. "
+            "Wait for it to finish and retry."
+        ) from exc
+    held.add(key)
+    try:
+        yield
+    finally:
+        held.discard(key)
+        lock.__exit__(None, None, None)
 
 
 def _folder(binding: Binding) -> Path:
