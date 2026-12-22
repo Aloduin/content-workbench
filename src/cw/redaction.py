@@ -43,7 +43,12 @@ _URL_CREDENTIALS = re.compile(
     r"(?<=://)(?!\[REDACTED:)[^\s/@:'\"]{16,}(?=@)"
 )
 _ASSIGNMENT = re.compile(
-    r"(?P<name>\b(?:[A-Z0-9_]*_(?:KEY|TOKEN|SECRET)|(?i:[A-Z0-9_]*PASSWORD))\b"
+    # Upper-case *_KEY/_TOKEN/_SECRET as in .env files; in any case only names that
+    # clearly hold credentials, so task_key or cache_key stay readable. The ASCII
+    # lookarounds also match a name written directly after CJK text.
+    r"(?P<name>(?<![A-Za-z0-9_])(?:[A-Z0-9_]*_(?:KEY|TOKEN|SECRET)|"
+    r"(?i:[A-Z0-9_]*(?:password|passwd|api_?key|access_?key|secret_?key|"
+    r"private_?key|_token|_secret)))(?![A-Za-z0-9_])"
     r"[\"']?[ \t]*[=:][ \t]*)"
     r"(?P<value>\"(?!\[REDACTED:)[^\"\n]+\"|'(?!\[REDACTED:)[^'\n]+'|"
     r"(?![\"']|\[REDACTED:)[^\s,;]+)"

@@ -8,8 +8,8 @@
 
 - **M1.4 · 工作状态层（交接单）**（V1.3 §04）
   - 新增 `state/<vault>/<项目 slug>/<任务 slug>/` 交接单：独占新建、不覆盖，不进索引、检索、L1 和 review。写入在任务级跨进程锁内核对 `previous_handoff_id`，不一致返回 `handoff_conflict`，读者看不到半份文件。
-  - 新增共用脱敏器，写入前替换私钥、常见密钥与 Token、JWT、URL 凭据、`.env` 样式赋值和用户主目录路径，只报告命中次数。`settings.yaml` 可用 `redaction.extra_patterns` 追加规则。脱敏是尽力而为。
-  - 编译在参考资料与 `<current_task>` 之间加入 `<work_state trust_level="unreviewed_work_state">`。预算次序为必需 L1、必需参考内容、交接单、其他可选项，整份纳入或排除。`settings.yaml` 的 `work_state` 可调 `ttl_days`（14）、`max_notes`（1，最多 3）、`max_tokens_per_note` 与 `max_tokens_total`（均为 1000）。
+  - 新增共用脱敏器，写入前替换私钥、常见密钥与 Token、JWT、URL 凭据、`.env` 样式赋值和用户主目录路径，读取时再次脱敏，只报告命中次数。`settings.yaml` 可用 `redaction.extra_patterns` 追加规则。脱敏是尽力而为。
+  - 编译在参考资料与 `<current_task>` 之间加入 `<work_state trust_level="unreviewed_work_state">`。预算次序为必需 L1、必需参考内容、交接单、其他可选项，整份纳入或排除。`settings.yaml` 的 `work_state` 可调 `ttl_days`（14）、`max_notes`（1，最多 3）、`max_tokens_per_note` 与 `max_tokens_total`（均为 1000）。写入时两项都要满足，后者含外层标签。路径形态的 `session_ref` 使编译失败，时间不可信的文件按损坏处理。
   - 新增 `cw compose --work-state on|off`、MCP `compile_context` 的 `include_work_state`。Debugger 与上下文包记录纳入的交接单 ID、tool、时间和内容哈希及排除原因。`cw doctor` 统计过期交接单，报告损坏或版本过高的文件。
   - 本阶段只提供内部写入接口，命令行和 MCP 尚无写入入口，`record_handoff` / `get_work_state` 在下一阶段提供。带 `session_ref` 的交接单在 M1.5 前标记 `source_unavailable`，不渲染引用。
 - **M1.3 · 项目声明与逻辑任务**（V1.3 §03）
@@ -31,6 +31,8 @@
   - `--project-dir`、`.cw/project.yaml` 检查已随 M1.3 加入，交接单与会话快照检查随 M1.4–M1.5 加入。
 
 ### 修复
+
+- 深层嵌套的 `.cw/project.yaml` 按无效声明拒绝，不再以 `RecursionError` 崩溃（M1.3 遗留）。
 
 - M1.1 体检不再为 WAL 索引创建辅助文件。发现日志或并发变化时拒绝读取。离线词表检查直接核验磁盘缓存，不受进程内已加载词表影响。
 - 体检识别 Recipe 引用类型错配及 History 前序缺失、类型或项目不符。四类资产拒绝显式空版本，省略版本字段仍兼容。

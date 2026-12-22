@@ -349,6 +349,11 @@ def _load_work_state(
         diagnostics.append("invalid")
         warnings.extend(f"Ignored handoff note {line}" for line in bad)
     notes = found.valid[:max_notes]
+    warnings.extend(
+        f"Sensitive text in handoff note {s.note.id} was redacted on read"
+        for s in notes
+        if s.redacted
+    )
     if any(s.note.session_ref for s in notes):
         # Snapshot verification arrives with session import (M1.5).
         diagnostics.append("source_unavailable")

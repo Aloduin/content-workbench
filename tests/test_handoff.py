@@ -3,6 +3,8 @@
 import asyncio
 import json
 import os
+import subprocess
+import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -193,7 +195,7 @@ def test_list_limits(home, repo):
 
 
 def test_oversized_note_is_refused(home, repo):
-    with pytest.raises(HandoffError, match="limit is 1000"):
+    with pytest.raises(HandoffError, match="max_tokens_per_note is 1000"):
         record(home, repo, done=[f"{i} " + "很长的内容" * 60 for i in range(10)])
     assert not any((home / "state").rglob("*.md"))
 
@@ -541,3 +543,153 @@ def test_stray_file_in_state_folder_does_not_abort_doctor(home):
     (home / "state/work/README.md").write_text("note", "utf8")
     code, findings = doctor()
     assert code == 0 and "handoffs" in findings
+
+
+# --- review regressions -------------------------------------------------------------
+
+
+def test_every_accepted_note_fits_the_default_compile_budget(home, repo):
+    # Grow the note until it is refused: the largest accepted one must still compile.
+    previous, size = None, 850
+    while True:
+        try:
+            previous = record(home, repo, goal="字" * size, previous=previous).id
+        except HandoffError:
+            break
+        size += 1
+    result = compile_in(home, repo)
+    assert [n["id"] for n in result.debugger.work_state["included"]] == [previous]
+
+
+def test_secrets_added_by_hand_are_redacted_on_read(home, repo):
+    recorded = record(home, repo)
+    secret = "sk-proj-abcdefgh12345678"
+    rewrite(
+        folder(home) / f"{recorded.id}.md",
+        goal=f"goal {secret}",
+        done=[secret],
+        branch=secret,
+    )
+    result = compile_in(home, repo)
+    assert secret not in result.rendered_context
+    assert "[REDACTED:model_key]" in result.rendered_context
+    assert secret not in (home / result.saved_path).read_text("utf8")
+    assert any("redacted on read" in w for w in result.debugger.warnings)
+    code, findings = doctor()
+    assert code == 0 and "handoff_sensitive" in findings
+
+
+def test_diagnostics_do_not_echo_file_controlled_secrets(home, repo):
+    secret = "sk-proj-abcdefgh12345678"
+    recorded = record(home, repo)
+    rewrite(folder(home) / f"{recorded.id}.md", **{secret: 1})
+    (folder(home) / f"{secret}.md").write_text("x", "utf8")
+    result = compile_in(home, repo)
+    assert secret not in json.dumps(result.debugger.warnings)
+    assert secret not in json.dumps(doctor()[1])
+
+
+@pytest.mark.parametrize("ref", [".", "..", "../secret", "a/b", "a\\b", "C:x"])
+def test_path_like_session_ref_is_an_error(home, repo, ref):
+    recorded = record(home, repo)
+    rewrite(
+        folder(home) / f"{recorded.id}.md",
+        session_ref=ref,
+        session_content_hash="sha256:" + "0" * 64,
+    )
+    with pytest.raises(VaultAccessError):
+        compile_in(home, repo)
+
+
+@pytest.mark.parametrize(
+    "assignment",
+    [
+        "api_key=supersecret",
+        "apiKey: supersecret",
+        "aws_secret_access_key=supersecret",
+        "client_secret = supersecret",
+        "refresh_token=supersecret",
+        "设置API_KEY=supersecret",
+        "密钥password=supersecret",
+    ],
+)
+def test_lowercase_and_cjk_adjacent_assignments(assignment):
+    assert "supersecret" not in Redactor().redact(assignment)
+
+
+def test_identifier_like_keys_are_not_redacted():
+    text = "task_key: demo/x, cache_key=abc, sort_key = name, max_tokens = 5"
+    assert Redactor().redact(text) == text
+
+
+def test_deeply_nested_file_is_invalid_not_a_crash(home, repo):
+    record(home, repo, goal="GOOD_GOAL")
+    nested = "[" * 5000 + "]" * 5000
+    (folder(home) / "deep.md").write_text(
+        f"---\nformat_version: {nested}\n---\n", "utf8"
+    )
+    result = compile_in(home, repo)
+    assert "GOOD_GOAL" in result.rendered_context
+    assert result.debugger.work_state["diagnostics"] == ["invalid"]
+
+
+@pytest.mark.parametrize(
+    "created, expires",
+    [
+        ("9999-12-30T00:00:00Z", "9999-12-31T00:00:00Z"),
+        ("2026-01-01T00:00:00Z", "9999-12-31T00:00:00Z"),
+    ],
+)
+def test_implausible_times_are_invalid(home, repo, created, expires):
+    recorded = record(home, repo, goal="TIME_GOAL")
+    rewrite(folder(home) / f"{recorded.id}.md", created_at=created, expires_at=expires)
+    result = compile_in(home, repo)
+    assert "TIME_GOAL" not in result.rendered_context
+    assert result.debugger.work_state["diagnostics"] == ["invalid"]
+    record(home, repo)
+
+
+def test_bad_tool_is_a_handoff_error(home, repo):
+    with pytest.raises(HandoffError, match="tool"):
+        record(home, repo, tool="cursor")
+
+
+def test_two_processes_only_one_wins(home, repo):
+    first = record(home, repo)
+    script = (
+        "import sys, time, pathlib\n"
+        "from cw import handoff\n"
+        "from cw.config import bind\n"
+        "from cw.exceptions import HandoffConflictError\n"
+        "home, repo, previous, go = sys.argv[1:]\n"
+        "binding = bind(pathlib.Path(home), 'work')\n"
+        "print('ready', flush=True)\n"
+        "while not pathlib.Path(go).exists(): time.sleep(0.01)\n"
+        "try:\n"
+        "    handoff.record_handoff(binding, {'goal': 'p'},\n"
+        f"        project_dir=pathlib.Path(repo), task={TASK!r},\n"
+        "        previous_handoff_id=previous)\n"
+        "    print('won')\n"
+        "except HandoffConflictError:\n"
+        "    print('conflict')\n"
+    )
+    go = home.parent / "go"
+    args = [sys.executable, "-c", script, str(home), str(repo), first.id, str(go)]
+    writers = [
+        subprocess.Popen(args, stdout=subprocess.PIPE, text=True) for _ in range(2)
+    ]
+    for writer in writers:
+        assert writer.stdout.readline().strip() == "ready"
+    go.touch()
+    results = sorted(w.communicate(timeout=60)[0].strip() for w in writers)
+    assert results == ["conflict", "won"]
+    assert len(list(folder(home).glob("*.md"))) == 2
+
+
+def test_cli_work_state_line_shows_what_was_included(home, repo):
+    old = record(home, repo)
+    expire(home, old.id)
+    record(home, repo)
+    args = ["compose", "--vault", "work", "--task", "继续"]
+    args += ["--project-dir", str(repo), "--task-name", TASK]
+    assert "Work state: 1 included; expired" in runner.invoke(app, args).stdout

@@ -605,10 +605,12 @@ def compose(
         if dbg.project["diagnostics"]:
             parts.append("diagnostics=" + ",".join(dbg.project["diagnostics"]))  # type: ignore[arg-type]
         console.print("Project: " + " | ".join(parts))
+    included = len(dbg.work_state.get("included", []))  # type: ignore[arg-type]
+    state = [f"{included} included"] if included else []
     if dbg.work_state.get("diagnostics"):
-        console.print(
-            "Work state: " + ",".join(dbg.work_state["diagnostics"])  # type: ignore[arg-type]
-        )
+        state.append(",".join(dbg.work_state["diagnostics"]))  # type: ignore[arg-type]
+    if state:
+        console.print("Work state: " + "; ".join(state))
     if export_info is not None:
         console.print(f"Exported: {export_info['exported_path']}")
     if clipboard_info is not None:

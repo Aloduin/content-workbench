@@ -12,7 +12,7 @@ import os
 import re
 import secrets
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -30,20 +30,21 @@ from pydantic import (
     model_validator,
 )
 
-from .config import load_settings
+from .config import WorkState, load_settings
 from .exceptions import (
     HandoffConflictError,
     HandoffError,
     OperationBusyError,
     ProjectError,
     UnsupportedFormatError,
+    VaultAccessError,
 )
 from .formats import check_format_version
 from .models import Hash, Identifier, parse_yaml
 from .operations import file_lock, sha
 from .project import NO_PROJECT, git_branch, resolve, slug
 from .redaction import Redactor
-from .renderer import render_handoff_item
+from .renderer import render_handoff_item, render_work_state
 from .tokenizer import estimate_tokens
 from .vault import Binding, checked_path
 
@@ -51,6 +52,9 @@ MAX_ITEMS = 20
 MAX_ITEM_CHARS = 500
 MAX_FILE_BYTES = 256 * 1024
 LOCK_WAIT_SECONDS = 5.0
+# Times in a synced or hand-edited file beyond these bounds are not believable.
+CLOCK_SKEW = timedelta(days=2)
+MAX_LIFETIME = timedelta(days=3650)
 ID_PATTERN = r"^ho-\d{8}T\d{6}Z-[0-9a-f]{4,16}$"
 LIST_FIELDS = (
     "done",
@@ -123,6 +127,7 @@ class HandoffNote(HandoffContent):
 class StoredNote:
     note: HandoffNote
     content_hash: str
+    redacted: bool = False  # secrets were removed while reading
 
     @property
     def order(self) -> tuple[datetime, str]:
@@ -195,12 +200,16 @@ def parse_note(raw: bytes) -> HandoffNote:
         if not match:
             raise HandoffError("expected YAML frontmatter only")
         data = parse_yaml(match.group(1))
-    except (UnicodeDecodeError, yaml.YAMLError, ValueError) as exc:
+    except (UnicodeDecodeError, yaml.YAMLError, ValueError, RecursionError) as exc:
         raise HandoffError("not valid UTF-8 YAML") from exc
     if not isinstance(data, dict) or "format_version" not in data:
         raise HandoffError("format_version is required")
     try:
         check_format_version("handoff", data["format_version"])
+        ref = data.get("session_ref")
+        if isinstance(ref, str) and (ref in (".", "..") or re.search(r"[\\/:]", ref)):
+            # An escaping reference is an access violation, not a damaged note.
+            raise VaultAccessError("Handoff session_ref must be a document ID")
         return HandoffNote.model_validate(data)
     except ValidationError as exc:
         raise HandoffError(_problems(exc)) from exc
@@ -209,9 +218,16 @@ def parse_note(raw: bytes) -> HandoffNote:
 
 
 def read_folder(
-    binding: Binding, relative: str, now: datetime | None = None
+    binding: Binding,
+    relative: str,
+    now: datetime | None = None,
+    extra_patterns: Sequence[str] = (),
 ) -> TaskNotes:
-    """Load one task folder. Links abort; bad files are reported, never used."""
+    """Load one task folder. Links abort; bad files are reported, never used.
+
+    Files may be edited or synced outside cw, so secrets are redacted again here,
+    and file names or keys quoted in diagnostics are redacted too.
+    """
     now = now or datetime.now(UTC)
     found = TaskNotes()
     folder = checked_path(binding.home, relative)
@@ -223,20 +239,25 @@ def read_folder(
             continue
         path = checked_path(binding.home, f"{relative}/{child.name}")
         if path.suffix != ".md" or not path.is_file():
-            found.invalid.append(f"{child.name}: not a handoff note")
+            found.invalid.append(
+                _diagnostic(child.name, "not a handoff note", extra_patterns)
+            )
             continue
         with path.open("rb") as stream:
             raw = stream.read(MAX_FILE_BYTES + 1)
         try:
             note = parse_note(raw)
             _check_location(binding.vault, relative, path.stem, note)
+            _check_times(note, now)
         except UnsupportedFormatError as exc:
-            found.unsupported.append(f"{child.name}: {exc}")
+            found.unsupported.append(_diagnostic(child.name, exc, extra_patterns))
             continue
         except HandoffError as exc:
-            found.invalid.append(f"{child.name}: {exc}")
+            found.invalid.append(_diagnostic(child.name, exc, extra_patterns))
             continue
-        stored = StoredNote(note, sha(raw))
+        redactor = Redactor(extra_patterns)
+        note = _redacted(note, redactor)
+        stored = StoredNote(note, sha(raw), redacted=bool(redactor.hits))
         (found.valid if note.expires_at > now else found.expired).append(stored)
     found.valid.sort(key=lambda s: s.order, reverse=True)
     found.expired.sort(key=lambda s: s.order, reverse=True)
@@ -253,10 +274,37 @@ def _check_location(vault: str, relative: str, stem: str, note: HandoffNote) -> 
         raise HandoffError("id, project or task_key does not match the file location")
 
 
+def _check_times(note: HandoffNote, now: datetime) -> None:
+    if (
+        note.created_at - now > CLOCK_SKEW
+        or note.expires_at - note.created_at > MAX_LIFETIME
+    ):
+        raise HandoffError("created_at or expires_at is implausible")
+
+
+def _diagnostic(name: str, problem: object, extra_patterns: Sequence[str]) -> str:
+    return Redactor(extra_patterns).redact(f"{name}: {problem}")[:300]
+
+
+def _redacted(note: HandoffNote, redactor: Redactor) -> HandoffNote:
+    update: dict[str, object] = {"goal": redactor.redact(note.goal)}
+    for name in LIST_FIELDS:
+        update[name] = [redactor.redact(item) for item in getattr(note, name)]
+    if note.branch is not None:
+        update["branch"] = redactor.redact(note.branch)
+    # No revalidation: a replacement may be longer than what it replaced.
+    return note.model_copy(update=update)
+
+
 def load_task_notes(
     binding: Binding, project: str, task: str, now: datetime | None = None
 ) -> TaskNotes:
-    return read_folder(binding, task_folder(binding.vault, project, task), now)
+    return read_folder(
+        binding,
+        task_folder(binding.vault, project, task),
+        now,
+        load_settings(binding.home).redaction.extra_patterns,
+    )
 
 
 def get_work_state(
@@ -302,7 +350,9 @@ def record_handoff(
     relative = task_folder(binding.vault, ref.project, ref.task)
     with _task_lock(binding, ref):
         now = datetime.now(UTC)
-        existing = read_folder(binding, relative, now)
+        existing = read_folder(
+            binding, relative, now, settings.redaction.extra_patterns
+        )
         if existing.unsupported:
             raise UnsupportedFormatError(existing.unsupported[0])
         latest = existing.latest
@@ -320,7 +370,7 @@ def record_handoff(
             default=None,
         )
         created = max(now, newest + timedelta(microseconds=1)) if newest else now
-        note = HandoffNote(
+        fields = dict(
             **content.model_dump(),
             format_version=1,
             id=f"ho-{created:%Y%m%dT%H%M%SZ}-{secrets.token_hex(4)}",
@@ -333,14 +383,31 @@ def record_handoff(
             tool=tool,
             previous_handoff_id=previous_handoff_id,
         )
-        tokens = estimate_tokens(render_handoff_item(note))
-        if tokens > config.max_tokens_per_note:
-            raise HandoffError(
-                f"Handoff note is about {tokens} tokens; the limit is "
-                f"{config.max_tokens_per_note}. Shorten it and retry."
-            )
+        try:
+            note = HandoffNote.model_validate(fields)
+        except ValidationError as exc:
+            raise HandoffError(f"Invalid handoff: {_problems(exc)}") from exc
+        _check_size(note, config)
         _publish(binding, relative, note)
     return Recorded(note.id, ref.task_key, note.expires_at, dict(redactor.hits))
+
+
+def _check_size(note: HandoffNote, config: WorkState) -> None:
+    """Refuse what compilation could never include, wrapper tags and all."""
+    item = render_handoff_item(note)
+    for tokens, limit, name in (
+        (estimate_tokens(item), config.max_tokens_per_note, "max_tokens_per_note"),
+        (
+            estimate_tokens(render_work_state([item])),
+            config.max_tokens_total,
+            "max_tokens_total",
+        ),
+    ):
+        if tokens > limit:
+            raise HandoffError(
+                f"Handoff note is about {tokens} tokens; {name} is {limit}. "
+                "Shorten it and retry."
+            )
 
 
 def _validate(content: HandoffContent | dict[str, object]) -> HandoffContent:

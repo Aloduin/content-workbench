@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Literal
 
 from . import __version__
+from .config import load_settings
 from .database import INDEX_VERSION, open_readonly
 from .exceptions import (
     ProjectError,
@@ -344,15 +345,24 @@ def _check_operations(binding: Binding, add) -> None:
 
 def _check_work_state(binding: Binding, add) -> None:
     """Count handoff notes; expired ones are normal, unreadable ones are errors."""
-    current = expired = 0
+    current = expired = sensitive = 0
+    patterns = load_settings(binding.home).redaction.extra_patterns
     for relative in iter_task_folders(binding):
-        notes = read_folder(binding, relative)
+        notes = read_folder(binding, relative, extra_patterns=patterns)
+        sensitive += sum(s.redacted for s in (*notes.valid, *notes.expired))
         current += len(notes.valid)
         expired += len(notes.expired)
         for line in notes.invalid:
             add("error", "handoff_invalid", f"{relative}/{line}")
         for line in notes.unsupported:
             add("error", "format_unsupported", f"{relative}/{line}")
+    if sensitive:
+        add(
+            "warning",
+            "handoff_sensitive",
+            f"{sensitive} handoff note(s) contain secret-like text; "
+            "clean the files before syncing",
+        )
     if expired:
         add("warning", "handoff_expired", f"{expired} expired handoff note(s)")
     add("info", "handoffs", f"handoff notes: {current} current, {expired} expired")
