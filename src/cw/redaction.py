@@ -72,6 +72,15 @@ def _home_pattern() -> re.Pattern[str] | None:
     return re.compile(prefix + body + r"(?![\w-])", re.IGNORECASE)
 
 
+def unterminated_private_key(text: str) -> tuple[int, int] | None:
+    """Line of a BEGIN marker without END, and how many lines redaction removes."""
+    for match in _RULES[0][1].finditer(text):
+        if not re.search(r"-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----\Z", match[0]):
+            line = text.count("\n", 0, match.start()) + 1
+            return line, len(text.rstrip("\n").split("\n")) - line + 1
+    return None
+
+
 class Redactor:
     """Apply built-in and configured rules, accumulating hit counts across calls."""
 

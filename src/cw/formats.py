@@ -27,6 +27,7 @@ SUPPORTED: dict[str, FormatSupport] = {
     # Introduced by later V1.3 stages; counted from 1 and always written explicitly.
     "project": FormatSupport(1, 1),
     "handoff": FormatSupport(1, 1),
+    "session": FormatSupport(1, 1),
 }
 
 

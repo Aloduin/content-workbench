@@ -6,6 +6,8 @@
 
 ### 新增功能
 
+- **M1.5 手动会话导入**。新增 CLI `cw import-session`，支持 Claude Code、Codex 的 JSONL 和手动 Markdown/TXT。手动导入一律要求终端确认。按 Vault、工具、项目、任务、来源身份及脱敏正文去重，支持待索引重试。编译、MCP 交接读取与 doctor 核验关联快照。索引结构仍为 2，未增加 MCP 导入工具或 Hook。源码包排除本机项目和客户端配置。
+
 - **M1.7（部分）· MCP 交接工具与客户端配置**（V1.3 §06）
   - 新增 MCP `record_handoff` 与 `get_work_state`。两者没有 vault 或路径参数，按仓库声明和任务定位交接单；声明无效或 Vault 不符时拒绝。`tool` 取自握手名称（`claude-code`、`codex-mcp-client`，其他记为 `other`）。
   - 新增 `cw client-config claude-code|codex --vault <v>`，只打印配置片段与 Agent 指引。Codex 片段用 `env_vars` 转发 `CW_HOME` 与 `TIKTOKEN_CACHE_DIR`。

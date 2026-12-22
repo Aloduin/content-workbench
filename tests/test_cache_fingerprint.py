@@ -119,6 +119,8 @@ def _setup_shared_doc_and_skill(home):
 
 
 def test_l3_web_chat_cache_isolation_and_invalidation(home, monkeypatch):
+    # Exercise both Vaults without inheriting the developer's project declaration.
+    monkeypatch.chdir(home)
     doc, doc_id = _setup_shared_doc_and_skill(home)
     work = bind(home, "work")
     personal = bind(home, "personal")

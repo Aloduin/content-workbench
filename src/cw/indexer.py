@@ -71,6 +71,10 @@ def estimate(text: str) -> int:
     return estimate_tokens(text, TOKENIZER)
 
 
+def document_id(scope: str, relative: str) -> str:
+    return "doc-" + scope + "-" + hashlib.sha256(relative.encode()).hexdigest()
+
+
 def sources(
     binding: Binding, scope: str, folder: Path
 ) -> Iterator[tuple[str, str, str, str]]:
@@ -80,9 +84,7 @@ def sources(
         if path.is_dir():
             yield from sources(binding, scope, path)
         elif path.is_file() and path.suffix.lower() in {".md", ".txt", ".pdf", ".docx"}:
-            doc_id = (
-                "doc-" + scope + "-" + hashlib.sha256(relative.encode()).hexdigest()
-            )
+            doc_id = document_id(scope, relative)
             with path.open("rb") as stream:
                 checksum = hashlib.file_digest(stream, "sha256").hexdigest()
             yield doc_id, scope, relative, "sha256:" + checksum

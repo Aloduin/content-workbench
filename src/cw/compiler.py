@@ -354,8 +354,10 @@ def _load_work_state(
         for s in notes
         if s.redacted
     )
-    if any(s.note.session_ref for s in notes):
-        # Snapshot verification arrives with session import (M1.5).
+    from .sessions import available
+
+    verified = [available(binding, s.note) for s in notes]
+    if not all(verified):
         diagnostics.append("source_unavailable")
     return notes, diagnostics
 

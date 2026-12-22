@@ -23,6 +23,8 @@ from . import doctor as diagnostics
 from .config import bind, initialize, workspace
 from .exceptions import WorkbenchError
 from .llm import RemoteDisclosure
+from .session_logs import Tool
+from .sessions import import_session
 
 app = typer.Typer(no_args_is_help=True, help="Local-first context asset management.")
 Home = Annotated[Path | None, typer.Option("--home", envvar="CW_HOME")]
@@ -140,6 +142,41 @@ class TerminalConfirmer:
 
     def ask(self, prompt: str, expected: str) -> bool:
         return typer.prompt(prompt, default="", show_default=False).strip() == expected
+
+
+@app.command("import-session")
+def import_session_cmd(
+    file: Path,
+    vault: Annotated[str, typer.Option("--vault")],
+    tool: Annotated[Tool, typer.Option("--tool")],
+    project_dir: ProjectDir = None,
+    task: str | None = None,
+    home: Home = None,
+):
+    """Import one redacted local transcript. Review it before syncing."""
+    terminal = TerminalConfirmer()
+
+    def confirm(target):
+        return terminal.interactive() and terminal.ask(
+            f"Import into this task? Type {target} to confirm", target
+        )
+
+    def warn(message):
+        typer.echo(message, err=True)
+
+    try:
+        result = import_session(
+            bind(workspace(home), vault),
+            file,
+            tool,
+            project_dir or Path.cwd(),
+            task,
+            confirm,
+            warn,
+        )
+    except (WorkbenchError, OSError, ValueError, RuntimeError) as exc:
+        fail(exc)
+    typer.echo(json.dumps(result))
 
 
 @review_app.command("list")

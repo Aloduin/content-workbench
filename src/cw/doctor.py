@@ -345,10 +345,59 @@ def _check_operations(binding: Binding, add) -> None:
 
 def _check_work_state(binding: Binding, add) -> None:
     """Count handoff notes; expired ones are normal, unreadable ones are errors."""
+    from .sessions import SessionMismatch, available, candidates, validate
+
+    def check(path):
+        name = path.relative_to(binding.home).as_posix()
+        try:
+            validate(binding, path)
+        except VaultAccessError:
+            raise
+        except UnsupportedFormatError as exc:
+            add("error", "format_unsupported", f"{name}: {exc}")
+        except (OSError, WorkbenchError):
+            add("error", "session_invalid", f"{name}: invalid session snapshot")
+
+    if binding.vault in binding.scopes:
+        for tool in ("manual", "codex", "claude-code"):
+            try:
+                for path in candidates(binding, tool):
+                    check(path)
+            except VaultAccessError:
+                raise
+            except (OSError, WorkbenchError) as exc:
+                reason = str(exc) if isinstance(exc, WorkbenchError) else "unreadable"
+                add("error", "session_invalid", reason)
     current = expired = sensitive = 0
     patterns = load_settings(binding.home).redaction.extra_patterns
     for relative in iter_task_folders(binding):
         notes = read_folder(binding, relative, extra_patterns=patterns)
+        for stored in (*notes.valid, *notes.expired):
+            where = f"{relative}/{stored.note.id}"
+            try:
+                present = available(binding, stored.note)
+            except SessionMismatch:
+                add(
+                    "error",
+                    "session_reference_invalid",
+                    f"{where}: session reference mismatch",
+                )
+                continue
+            except VaultAccessError:
+                raise
+            except (OSError, WorkbenchError):
+                add(
+                    "error",
+                    "session_reference_invalid",
+                    f"{where}: invalid session reference",
+                )
+                continue
+            if not present:
+                add(
+                    "warning",
+                    "source_unavailable",
+                    f"{where}: optional session snapshot unavailable",
+                )
         sensitive += sum(s.redacted for s in (*notes.valid, *notes.expired))
         current += len(notes.valid)
         expired += len(notes.expired)

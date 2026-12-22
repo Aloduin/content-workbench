@@ -1,6 +1,6 @@
 # Phase 1 使用与验证
 
-> [V1.3](spec-v1.3-proposal.md) 已采纳。§01 的文件版本检查与只读 `cw doctor` 已在 M1.1 实现，见文末「格式版本与 cw doctor」。§05 的会话导入例外待 M1.5 实现，在此之前索引与所有入口仍不写原文，恢复时需提供 Recipe 依赖的文件。
+> [V1.3](spec-v1.3-proposal.md) 已采纳。§05 的手动会话导入已实现（未发布），索引与蒸馏仍不写原文。恢复时需提供 Recipe 依赖的文件。
 
 从 [快速开始](../README.md) 建立数据目录。运行 `uv run cw --help` 查看命令。重复执行 init 会补齐目录和索引表，保留已有配置与资产。默认不绑定 Vault，需要时可在 config/settings.yaml 将 default_vault 改成 work 或 personal。
 
@@ -68,3 +68,23 @@ Doctor 可以只读检查已完成检查点且无辅助文件的 WAL 索引。�
 | 声明与绑定 Vault 不符 | `project_vault_mismatch` | 1 |
 
 交接单检查已随 M1.4 加入：统计过期数量（仅警告），损坏、时间不可信或版本过高的文件按错误报告，含疑似密钥的文件给出警告。会话快照检查随 M1.5 加入。
+
+## 手动导入会话快照
+
+在声明了 `.cw/project.yaml` 的仓库内运行，或用 `--project-dir` 指定目录。省略 `--task` 时使用有效 Git 分支。必须显式指定业务 Vault、工具及一个位于 CW_HOME 外的 UTF-8 普通文件，最大 50 MiB。拒绝链接、目录联接、多硬链接和设备文件。
+
+```sh
+uv run cw import-session session.jsonl --vault work --tool codex --task feat/demo
+uv run cw import-session chat.jsonl --vault work --tool claude-code --task feat/demo
+uv run cw import-session notes.md --vault work --tool manual --task feat/demo
+```
+
+解析器 v1 依据 2026-12-21 本机日志字段核对。Claude Code 2.1.354 使用 `sessionId` 与 user/assistant 消息，Codex 0.177.4 使用 `session_meta.id` 和 `response_item`。仅保留对话、时间、工具名、参数规模与最长 2,000 字符的工具输出，超长输出整体省略。缺少会话身份或项目目录明确不符时拒绝。遇到解析器不认识的事件类型或内容结构时整份拒绝，客户端升级新增事件类型后需要先更新 cw。每次导入（含日志目录相符时）都须在真实终端输入显示的 Vault/项目/任务，非交互环境一律拒绝。manual 支持 Markdown 和 TXT，整篇脱敏，不推断角色或轮次。私钥起始标记缺少结束行时，从该处到文件末尾全部删除，确认前会提示行号与行数。
+
+仅在 `sources/<vault>/conversations/<tool>/` 独占新建 Markdown。返回 JSON 含 `doc_id`、整份文件的 `content_hash` 和 `redaction_hits`。结构化快照可用 `cw read-doc` 按标题 `Turn 1` 或行号定位。相同任务和来源下，脱敏正文未变时复用原文件。manual 以本机规范化路径的哈希识别来源，移动文件会产生新身份。
+
+命令不调用模型，不下载词表。若提示 `indexing pending`，快照已保留，检查离线词表缓存和索引权限，使用相同输入与任务重试。导入只更新该文档及 L2 清单。doctor 校验快照与交接引用，可选原文缺失时警告，越权或哈希不符时报错。脱敏可能漏掉敏感信息，同步前请人工抽查。没有 MCP 导入入口、目录监控或 Hook。
+
+结构化日志逐条脱敏。Codex 自动注入的 AGENTS.md 指令、环境上下文和 configuration_update 事件不计入对话。日志目录须与声明根目录一致，或可核实为同一仓库、同一项目的子目录。日志自报的目录不能替代确认。项目或任务名命中敏感规则时拒绝导入。
+
+发布使用 Windows 独占重命名、Linux renameat2 或 macOS renamex_np。系统不支持独占重命名时拒绝发布。进程突然退出可能在目标目录留下 `.session-*.tmp`，其中可能含脱敏后的会话内容。该文件不进入索引，也不阻塞审批。
