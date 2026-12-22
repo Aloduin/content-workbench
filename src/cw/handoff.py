@@ -321,22 +321,27 @@ def get_work_state(
 def describe_work_state(
     binding: Binding, project_dir: Path, task: str | None = None
 ) -> dict[str, object]:
-    """The task's current notes as data for an agent, always marked unreviewed."""
+    """The task's current notes as data for an agent, always marked unreviewed.
+
+    Up to ``max_notes`` notes are returned, each within ``max_tokens_per_note``.
+    ``max_tokens_total`` limits compiled packages only, not this reply.
+    """
     limit = load_settings(binding.home).work_state.max_tokens_per_note
     ref, found = get_work_state(binding, project_dir, task)
     warnings = [f"Ignored handoff note {line}" for line in found.invalid]
     warnings.extend(
-        f"Unreadable newer handoff note, writing is blocked: {line}"
+        f"Unsupported-format handoff note, writing is blocked: {line}"
         for line in found.unsupported
     )
     notes: list[dict[str, object]] = []
     for stored in found.valid:
         note = stored.note
-        # Only hand edits can exceed the limit; never flood the caller with them.
+        # A hand edit or a lowered limit; never flood the caller.
         if estimate_tokens(render_handoff_item(note)) > limit:
             warnings.append(
                 f"Handoff note {note.id} exceeds max_tokens_per_note and was "
-                "omitted; fix the file before writing a successor."
+                "omitted; shorten the file or raise work_state.max_tokens_per_note "
+                "before writing a successor."
             )
             continue
         if stored.redacted:
@@ -355,6 +360,7 @@ def describe_work_state(
         ),
         "task_key": ref.task_key,
         "latest_id": latest.note.id if latest else None,
+        "write_blocked": bool(found.unsupported),
         "notes": notes,
         "warnings": warnings,
     }

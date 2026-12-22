@@ -6,7 +6,7 @@ Checked on 2026-12-21:
   Project configuration lives in ``.mcp.json`` (code.claude.com/docs/en/mcp).
 - Codex, openai/codex main at ec64085fae93 (installed CLI 0.177.4, not exercised):
   clientInfo.name ``codex-mcp-client``; stdio servers get only a whitelist of
-  environment variables plus ``env_vars``, and default to the session directory
+  environment variables plus ``env_vars`` (unset names are skipped), and default to the session directory
   (codex-rs/rmcp-client).
 Unknown names are recorded as ``other``; nothing here grants any permission.
 """
@@ -57,7 +57,7 @@ def render_client_config(client: Client, vault: str) -> str:
             f"[mcp_servers.{server}]\n"
             'command = "cw"\n'
             f"args = {json.dumps(args)}\n"
-            'env_vars = ["CW_HOME"]'
+            'env_vars = ["CW_HOME", "TIKTOKEN_CACHE_DIR"]'
         )
         target = "`~/.codex/config.toml`，或受信任仓库内的 `.codex/config.toml`"
         language, guide = "toml", "AGENTS.md"
@@ -68,6 +68,7 @@ def render_client_config(client: Client, vault: str) -> str:
     return (
         f"配置片段，合并到{target}。需要 PATH 中有 `cw`（`uv tool install`），"
         "`CW_HOME` 取自用户环境变量。\n"
+        "离线环境依赖的 `TIKTOKEN_CACHE_DIR` 需要能传到 MCP 进程。\n"
         f"{note}\n```{language}\n{snippet}\n```\n\n"
         f"建议加入 {guide} 的指引：\n\n{GUIDANCE}"
     )

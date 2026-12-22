@@ -223,6 +223,11 @@ def test_client_config_prints_portable_snippet_and_writes_nothing(
     home, tmp_path, monkeypatch, client
 ):
     monkeypatch.chdir(tmp_path)
+    # A distinctive home: real user names such as "work" occur in ordinary text.
+    fake_home = tmp_path / "zq-user-7f3a"
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("USERPROFILE", str(fake_home))
+    assert Path.home() == fake_home
     before = snapshot(tmp_path)
     result = runner.invoke(app, ["client-config", client, "--vault", "work"])
     assert result.exit_code == 0, result.output
@@ -241,7 +246,10 @@ def test_client_config_snippets_parse(home):
     codex = runner.invoke(app, ["client-config", "codex", "--vault", "personal"])
     block = codex.stdout.split("```toml\n")[1].split("```")[0]
     server = tomllib.loads(block)["mcp_servers"]["cw-personal"]
-    assert server["env_vars"] == ["CW_HOME"] and server["command"] == "cw"
+    assert (
+        server["env_vars"] == ["CW_HOME", "TIKTOKEN_CACHE_DIR"]
+        and server["command"] == "cw"
+    )
 
 
 @pytest.mark.parametrize(
@@ -270,3 +278,79 @@ def test_git_never_inherits_the_protocol_stdin(home, repo, monkeypatch):
     payload(call(home, repo, "record_handoff", {"goal": "g", "task": TASK}))
     runner.invoke(app, ["doctor", "--vault", "work"])
     assert len(calls) >= 2 and set(calls) == {subprocess.DEVNULL}
+
+
+def test_personal_server_cannot_see_work_notes(home, repo, tmp_path):
+    index(bind(home, "personal"))
+    payload(call(home, repo, "record_handoff", {"goal": "WORK_GOAL", "task": TASK}))
+    mine = declare(tmp_path / "mine", "personal")
+
+    async def run():
+        server = create_mcp_server(bind(home, "personal"), mine)
+        async with create_connected_server_and_client_session(
+            server._mcp_server
+        ) as session:
+            return [
+                await session.call_tool("get_work_state", {"task": TASK}),
+                await session.call_tool(
+                    "compile_context", {"task_prompt": "继续", "task": TASK}
+                ),
+            ]
+
+    state, compiled = map(payload, asyncio.run(run()))
+    assert state["notes"] == [] and state["latest_id"] is None
+    assert "WORK_GOAL" not in compiled["rendered_context"]
+
+
+def test_newer_format_note_is_flagged_and_blocks_writes(home, repo):
+    args = {"goal": "g", "task": TASK}
+    first = payload(call(home, repo, "record_handoff", args))
+    state = payload(call(home, repo, "get_work_state", {"task": TASK}))
+    assert state["write_blocked"] is False
+    [path] = (home / "state/work").glob("*/*/*.md")
+    newer = path.with_name("ho-20990101T000000Z-abcd.md")
+    newer.write_text("---\nformat_version: 2\n---\n", "utf8")
+    state = payload(call(home, repo, "get_work_state", {"task": TASK}))
+    assert state["write_blocked"] is True and state["latest_id"] == first["id"]
+    assert any("writing is blocked" in w for w in state["warnings"])
+    successor = {**args, "previous_handoff_id": first["id"]}
+    assert "upgrade cw" in error(call(home, repo, "record_handoff", successor))
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"files": ["/srv/SECRET_VALUE"]},
+        {"done": ["SECRET_VALUE" + "x" * 500]},
+        {"goal": {"nested": "SECRET_VALUE"}},
+        {"done": "SECRET_VALUE"},
+    ],
+)
+def test_write_errors_do_not_echo_input(home, repo, extra):
+    args = {"goal": "g", "task": TASK, **extra}
+    assert "SECRET_VALUE" not in error(call(home, repo, "record_handoff", args))
+    assert not any((home / "state").rglob("*.md"))
+
+
+@pytest.mark.parametrize("name", ["record_handoff", "get_work_state"])
+def test_unknown_arguments_are_refused_not_dropped(home, repo, name):
+    args = {"task": TASK, "next_step": ["would be lost"]}
+    if name == "record_handoff":
+        args["goal"] = "g"
+    assert "next_step" in error(call(home, repo, name, args))
+    assert not any((home / "state").rglob("*.md"))
+
+
+def test_lowered_limit_omits_older_note_with_accurate_advice(home, repo):
+    args = {"goal": "长" * 200, "task": TASK}
+    payload(call(home, repo, "record_handoff", args))
+    path = home / "config/settings.yaml"
+    path.write_text(
+        path.read_text("utf8").replace(
+            "max_tokens_per_note: 1000", "max_tokens_per_note: 100"
+        ),
+        "utf8",
+    )
+    state = payload(call(home, repo, "get_work_state", {"task": TASK}))
+    assert state["notes"] == []
+    assert "raise work_state.max_tokens_per_note" in state["warnings"][0]

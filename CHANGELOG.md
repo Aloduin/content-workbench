@@ -8,7 +8,8 @@
 
 - **M1.7（部分）· MCP 交接工具与客户端配置**（V1.3 §06）
   - 新增 MCP `record_handoff` 与 `get_work_state`。两者没有 vault 或路径参数，按仓库声明和任务定位交接单；声明无效或 Vault 不符时拒绝。`tool` 取自握手名称（`claude-code`、`codex-mcp-client`，其他记为 `other`）。
-  - 新增 `cw client-config claude-code|codex --vault <v>`，只打印配置片段与 Agent 指引。Codex 片段用 `env_vars` 转发 `CW_HOME`。
+  - 新增 `cw client-config claude-code|codex --vault <v>`，只打印配置片段与 Agent 指引。Codex 片段用 `env_vars` 转发 `CW_HOME` 与 `TIKTOKEN_CACHE_DIR`。
+  - 两个交接工具拒绝未知参数名，参数校验错误不回显输入值。`get_work_state` 返回 `write_blocked`。
   - Server instructions 说明交接单未经审核及读取、合并、提交前序的顺序。Hook 与 `--with-hooks` 尚未实现。
 - **M1.4 · 工作状态层（交接单）**（V1.3 §04）
   - 新增 `state/<vault>/<项目 slug>/<任务 slug>/` 交接单：独占新建、不覆盖，不进索引、检索、L1 和 review。写入在任务级跨进程锁内核对 `previous_handoff_id`，不一致返回 `handoff_conflict`，读者看不到半份文件。

@@ -202,7 +202,7 @@ def create_mcp_server(binding: Binding, project_dir: Path | None = None) -> Fast
             "Save the task's working state as a new unreviewed handoff note. Submit the "
             "complete current state, not only this session's changes: call "
             "get_work_state first, carry over unresolved items and pass its latest_id "
-            "as previous_handoff_id. Each list holds at most 20 items of 500 characters "
+            "as previous_handoff_id. If write_blocked is true, do not write. Each list holds at most 20 items of 500 characters "
             "and the whole note should stay well under 1000 tokens. `files` are "
             "repository-relative paths. Never include secrets."
         ),
@@ -244,7 +244,21 @@ def create_mcp_server(binding: Binding, project_dir: Path | None = None) -> Fast
             "redactions": recorded.redactions,
         }
 
+    for name in ("get_work_state", "record_handoff"):
+        _strict_arguments(mcp, name)
+
     return mcp
+
+
+def _strict_arguments(mcp: FastMCP, name: str) -> None:
+    """Refuse unknown arguments and keep input values out of validation errors.
+
+    FastMCP silently drops unknown names, which would lose items from a full-state
+    note after a typo. It has no public option, so adjust the generated model.
+    """
+    model = mcp._tool_manager.get_tool(name).fn_metadata.arg_model
+    model.model_config.update(extra="forbid", hide_input_in_errors=True)
+    model.model_rebuild(force=True)
 
 
 def serve_mcp(binding: Binding, project_dir: Path | None = None) -> None:

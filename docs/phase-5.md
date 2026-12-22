@@ -2,7 +2,7 @@
 
 > [V1.3](spec-v1.3-proposal.md) 已采纳。`--project-dir` 与 `compile_context` 的 `task` 参数已随 M1.3 实现，`include_work_state`（默认 true）已随 M1.4 实现；`record_handoff`、`get_work_state` 与 `cw client-config` 已实现，见 §4–5。Hook 尚未实现，`--with-hooks` 不可用。
 
-Phase 5 实现了进程启动时硬绑定单一 Vault 的 FastMCP stdio 服务（`cw serve-mcp`）和MCP Tools（V1.1 的四个加 V1.3 的两个），与 CLI 共用同一套权限、索引、解析与编译核心，完成 Context Workbench MVP 全部工程闭环。
+Phase 5 实现了进程启动时硬绑定单一 Vault 的 FastMCP stdio 服务（`cw serve-mcp`）和 MCP Tools（V1.1 的四个加 V1.3 的两个），与 CLI 共用同一套权限、索引、解析与编译核心，完成 Context Workbench MVP 全部工程闭环。
 
 ## 1. 启动与客户端接入
 
@@ -31,10 +31,10 @@ uv run cw serve-mcp --vault personal
 
 | Tool | 输入参数 | 行为与安全约束 |
 | --- | --- | --- |
-| `compile_context` | `task_prompt`, `recipe_id?`, `add_l1_ids?`, `add_l2_doc_ids?`, `task?` | `task` 只选择仓库所声明项目内的逻辑任务，不能指定项目或 Vault，也不替代 `task_prompt`；未传 `recipe_id` 时用声明中的 `default_recipe`；每次请求重新读取声明，声明无效或 Vault 不符时拒绝；固定 `target_mode=mcp_agent`，返回 `rendered_context` 与精简 `debugger`；L2 仅含 Manifest 目录，不含原始全文；无终端确认通道时远程 L3 失败关闭 |
+| `compile_context` | `task_prompt`, `recipe_id?`, `add_l1_ids?`, `add_l2_doc_ids?`, `task?`, `include_work_state?` | `task` 只选择仓库所声明项目内的逻辑任务，不能指定项目或 Vault，也不替代 `task_prompt`；未传 `recipe_id` 时用声明中的 `default_recipe`；每次请求重新读取声明，声明无效或 Vault 不符时拒绝；固定 `target_mode=mcp_agent`，返回 `rendered_context` 与精简 `debugger`；L2 仅含 Manifest 目录，不含原始全文；无终端确认通道时远程 L3 失败关闭 |
 | `read_doc` | `doc_id`, `heading?` / `start_line`..`end_line` / `start_page`..`end_page` / `start_paragraph`..`end_paragraph` | 仅接受已索引 `doc_id`，拒绝任意路径；复核 Scope 与真实路径；返回内容固定标注 `untrusted_source_excerpt` |
 | `search_assets` | `query`, `asset_type?`, `limit=5` | SQL 层与磁盘哈希双重校验，仅搜索绑定 Vault 与授权 `shared` verified Skill |
-| `get_work_state` | `task?` | 返回当前任务未过期的交接单（默认 1 份）与 `latest_id`，整体标记 `unreviewed_work_state`。超过单份上限的手改文件不返回内容 |
+| `get_work_state` | `task?` | 返回当前任务未过期的交接单（默认 1 份）与 `latest_id`，整体标记 `unreviewed_work_state`。超过单份上限的文件不返回内容；`max_tokens_total` 只限制编译结果。存在更高版本的文件时 `write_blocked` 为 true |
 | `record_handoff` | `goal`, `done?`, `in_progress?`, `proposed_decisions?`, `pitfalls?`, `next_steps?`, `files?`, `open_questions?`, `task?`, `previous_handoff_id?` | 脱敏后独占新建交接单。`tool` 取自握手的客户端名称；前序不一致返回 `handoff_conflict`；返回 ID、task_key、expires_at 与脱敏计数 |
 | `propose_history_snapshot` | `project`, `decisions`, `open_tasks`, `summary`, `title?`, `previous_snapshot_id?`, `open_questions?`, `tags?` | 仅在 `vaults/<bound_vault>/histories/drafts/` 独占新建 `status: draft` 快照，绝不覆盖或修改当前 `active` 快照 |
 
@@ -56,7 +56,9 @@ uv run cw serve-mcp --vault personal
 `cw client-config claude-code|codex --vault <v>` 只向标准输出打印配置片段和建议的 Agent 指引，不写任何文件，不含绝对路径、用户名或密钥。需要 `uv tool install .` 让 `cw` 进入 PATH。
 
 - Claude Code：合并到仓库根目录的 `.mcp.json`。服务在项目目录启动并继承用户环境变量。
-- Codex：默认只向 MCP 进程传递白名单环境变量，片段用 `env_vars = ["CW_HOME"]` 转发工作区位置。未设置 `cwd` 时使用会话目录。建议放在受信任仓库的 `.codex/config.toml`，避免全局启用。
+- Codex：默认只向 MCP 进程传递白名单环境变量，片段用 `env_vars = ["CW_HOME", "TIKTOKEN_CACHE_DIR"]` 转发工作区位置和离线词表缓存，未设置的变量会跳过。未设置 `cwd` 时使用会话目录。建议放在受信任仓库的 `.codex/config.toml`，避免全局启用。
+
+两个交接工具拒绝未知参数名。离线环境设置 `TIKTOKEN_CACHE_DIR` 时须确认客户端会把它传给 MCP 进程。
 
 仓库还需要 `.cw/project.yaml`（见 [Phase 3](phase-3.md) §5）。
 
