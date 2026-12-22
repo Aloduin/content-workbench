@@ -14,6 +14,19 @@ from .redaction import Redactor
 
 Tool = Literal["claude-code", "codex", "manual"]
 
+# Claude Code events without conversation text. Unknown types are rejected.
+CLAUDE_METADATA = frozenset(
+    """agent-color agent-name agent-setting ai-title api-request api-request-blob
+    api-request-route api-request-shape atis-latch attachment call-started cost-state
+    custom-title data-flow-records derived-from file-history-snapshot last-prompt mode
+    pr-link progress queue-operation session-owner summary system tag tools-used
+    worktree-state""".split()  # noqa: SIM905
+)
+# Of those, the ones that carry a ``message`` field of their own.
+CLAUDE_WITH_MESSAGE = frozenset(
+    {"api-request-blob", "attachment", "progress", "system"}
+)
+
 
 class Event(BaseModel):
     model_config = ConfigDict(strict=True)
@@ -49,16 +62,27 @@ def user_text(text: str) -> str:
             end = "</environment_context>"
         else:
             return text
-        _, _, text = value.partition(end)
-        text = text.lstrip("\r\n")
+        _, found, rest = value.partition(end)
+        if not found:
+            return text  # a mention of the tag, not an injected block
+        text = rest.lstrip("\r\n")
+
+
+def blocks(value):
+    if not isinstance(value, list):
+        raise TypeError
+    return value
 
 
 def output(value):
+    if value is None:
+        return ""
     if isinstance(value, list):
         value = "\n".join(
             string(x["text"]) for x in value if x["type"] in ("text", "output_text")
         )
-    return string(value) if len(value) <= 2000 else "[output omitted]"
+    value = string(value)
+    return value if len(value) <= 2000 else "[output omitted]"
 
 
 def call(item, args):
@@ -116,7 +140,7 @@ class Transcript:
                 if role not in ("assistant", "user"):
                     raise ValueError
                 parts = []
-                for block in p["content"]:
+                for block in blocks(p["content"]):
                     if block["type"] in ("input_text", "output_text"):
                         text = string(block["text"])
                         if role == "user":
@@ -165,11 +189,8 @@ class Transcript:
         if e.sessionId is not None:
             self.ids.add(e.sessionId)
         if e.type not in ("user", "assistant"):
-            if e.message and e.type not in (
-                "api-request-blob",
-                "system",
-                "attachment",
-                "progress",
+            if e.type not in CLAUDE_METADATA or (
+                e.message and e.type not in CLAUDE_WITH_MESSAGE
             ):
                 raise ValueError
             return
@@ -182,13 +203,21 @@ class Transcript:
             self.add(e, e.type, content)
             return
         parts = []
-        for block in content:
+
+        def flush():  # keep text ahead of the tool calls that follow it
+            if parts:
+                self.add(e, e.type, "\n".join(parts))
+                parts.clear()
+
+        for block in blocks(content):
             kind = block["type"]
             if kind == "text":
                 parts.append(string(block["text"]))
             elif kind == "tool_use":
+                flush()
                 self.add(e, "tool", call(block, block["input"]))
             elif kind == "tool_result":
+                flush()
                 self.add(e, "result", output(block.get("content", "")))
             elif kind not in (
                 "thinking",
@@ -201,8 +230,7 @@ class Transcript:
                 "web_search_tool_result",
             ):
                 raise ValueError
-        if parts:
-            self.add(e, e.type, "\n".join(parts))
+        flush()
 
 
 def parse_log(text: str, tool: Tool, root: Path, redactor: Redactor) -> tuple[str, str]:

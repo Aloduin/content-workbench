@@ -479,6 +479,7 @@ def test_session_reference_is_marked_unverified(home, repo):
 
 def test_session_reference_and_light_restore(home, repo, tmp_path):
     from cw.doctor import diagnose
+    from cw.handoff import describe_work_state
     from cw.sessions import import_session
 
     binding = bind(home, "work")
@@ -508,6 +509,23 @@ def test_session_reference_and_light_restore(home, repo, tmp_path):
         f.code == "source_unavailable" and f.severity == "warning"
         for f in diagnose(binding)
     )
+    assert any(
+        f.code == "source_unavailable" and recorded.id in f.message
+        for f in diagnose(binding)
+    )
+    second = record(home, repo, previous=recorded.id)
+    rewrite(
+        folder(home) / f"{second.id}.md",
+        session_ref=doc["doc_id"],
+        session_content_hash=doc["content_hash"],
+    )
+    configure(home, work_state={"max_notes": 2})
+    state = describe_work_state(binding, repo, TASK)
+    assert len(state["notes"]) == 2
+    warnings = state["warnings"]
+    assert warnings.count("source_unavailable") == 1
+    (folder(home) / f"{second.id}.md").unlink()
+    configure(home, work_state={"max_notes": 1})
     rewrite(note, session_ref=doc["doc_id"].replace("doc-work-", "doc-personal-"))
     with pytest.raises(VaultAccessError):
         compile_in(home, repo)

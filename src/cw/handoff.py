@@ -338,8 +338,7 @@ def describe_work_state(
     notes: list[dict[str, object]] = []
     for stored in found.valid:
         note = stored.note
-        if not available(binding, note):
-            warnings.append("source_unavailable")
+        present = available(binding, note)  # verified even if omitted below
         # A hand edit or a lowered limit; never flood the caller.
         if estimate_tokens(render_handoff_item(note)) > limit:
             warnings.append(
@@ -350,6 +349,8 @@ def describe_work_state(
             continue
         if stored.redacted:
             warnings.append(f"Sensitive text in {note.id} was redacted on read")
+        if not present and "source_unavailable" not in warnings:
+            warnings.append("source_unavailable")
         data = note.model_dump(
             mode="json", exclude={"session_ref", "session_content_hash"}
         )

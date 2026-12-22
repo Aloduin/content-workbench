@@ -1,6 +1,6 @@
 # Phase 1 使用与验证
 
-> [V1.3](spec-v1.3-proposal.md) 已采纳。本分支实现 §05 的手动会话导入，索引与蒸馏仍不写原文。恢复时需提供 Recipe 依赖的文件。
+> [V1.3](spec-v1.3-proposal.md) 已采纳。§05 的手动会话导入已实现（未发布），索引与蒸馏仍不写原文。恢复时需提供 Recipe 依赖的文件。
 
 从 [快速开始](../README.md) 建立数据目录。运行 `uv run cw --help` 查看命令。重复执行 init 会补齐目录和索引表，保留已有配置与资产。默认不绑定 Vault，需要时可在 config/settings.yaml 将 default_vault 改成 work 或 personal。
 
@@ -79,7 +79,7 @@ uv run cw import-session chat.jsonl --vault work --tool claude-code --task feat/
 uv run cw import-session notes.md --vault work --tool manual --task feat/demo
 ```
 
-解析器 v1 依据 2026-12-21 本机日志字段核对。Claude Code 2.1.354 使用 `sessionId` 与 user/assistant 消息，Codex 0.177.4 使用 `session_meta.id` 和 `response_item`。仅保留对话、时间、工具名、参数规模与最长 2,000 字符的工具输出，超长输出整体省略。缺少会话身份或项目目录明确不符时拒绝。每次导入（含日志目录相符时）都须在真实终端输入显示的 Vault/项目/任务，非交互环境一律拒绝。manual 支持 Markdown 和 TXT，整篇脱敏，不推断角色或轮次。私钥起始标记缺少结束行时，从该处到文件末尾全部删除，确认前会提示行号与行数。
+解析器 v1 依据 2026-12-21 本机日志字段核对。Claude Code 2.1.354 使用 `sessionId` 与 user/assistant 消息，Codex 0.177.4 使用 `session_meta.id` 和 `response_item`。仅保留对话、时间、工具名、参数规模与最长 2,000 字符的工具输出，超长输出整体省略。缺少会话身份或项目目录明确不符时拒绝。遇到解析器不认识的事件类型或内容结构时整份拒绝，客户端升级新增事件类型后需要先更新 cw。每次导入（含日志目录相符时）都须在真实终端输入显示的 Vault/项目/任务，非交互环境一律拒绝。manual 支持 Markdown 和 TXT，整篇脱敏，不推断角色或轮次。私钥起始标记缺少结束行时，从该处到文件末尾全部删除，确认前会提示行号与行数。
 
 仅在 `sources/<vault>/conversations/<tool>/` 独占新建 Markdown。返回 JSON 含 `doc_id`、整份文件的 `content_hash` 和 `redaction_hits`。结构化快照可用 `cw read-doc` 按标题 `Turn 1` 或行号定位。相同任务和来源下，脱敏正文未变时复用原文件。manual 以本机规范化路径的哈希识别来源，移动文件会产生新身份。
 

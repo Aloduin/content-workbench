@@ -2,6 +2,7 @@ import json
 import os
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 import yaml
@@ -10,7 +11,13 @@ from typer.testing import CliRunner
 from cw import sessions
 from cw.cli import TerminalConfirmer, app
 from cw.config import bind, initialize
-from cw.exceptions import WorkbenchError
+from cw.doctor import diagnose
+from cw.exceptions import (
+    ProjectError,
+    UnsupportedFormatError,
+    VaultAccessError,
+    WorkbenchError,
+)
 from cw.llm import OpenAICompatibleClient
 from cw.manifest import read_doc
 
@@ -278,7 +285,6 @@ def test_link_rejected(env, monkeypatch):
     except OSError:
         # Windows without CreateSymbolicLink privilege: simulate reparse attributes.
         import stat
-        from pathlib import Path
         from types import SimpleNamespace
 
         real = Path.lstat
@@ -450,7 +456,6 @@ def test_abrupt_exit_before_publication_does_not_block_retry(env):
     import subprocess
     import sys
 
-    from cw.doctor import diagnose
     from cw.operations import pending
 
     binding, repo, path = env
@@ -479,3 +484,121 @@ sessions.import_session(bind(home, "work"), path, "manual", repo, "fix", lambda 
     run(env)
     assert len(snapshots(env)) == 1
     assert not any(f.code.startswith("session_") for f in diagnose(binding))
+
+
+def claude_row(kind, content=None, **extra):
+    row = {"type": kind, "timestamp": STAMP, "sessionId": "private-id", **extra}
+    if content is not None:
+        row["message"] = {"role": kind, "content": content}
+    return row
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        claude_row("brand_new_turn", payload={"text": "dropped"}),
+        claude_row("assistant", {}),
+        claude_row("assistant", [{"type": "tool_result", "content": {}}]),
+    ],
+)
+def test_unknown_claude_shapes_are_rejected(env, event):
+    _, repo, path = env
+    log(path, repo, "claude-code")
+    append_events(path, event)
+    with pytest.raises(WorkbenchError, match="unsupported"):
+        run(env, "claude-code")
+    assert not snapshots(env)
+
+
+def test_known_claude_metadata_and_null_result(env):
+    _, repo, path = env
+    log(path, repo, "claude-code")
+    append_events(
+        path,
+        claude_row("cost-state"),
+        claude_row("summary"),
+        claude_row("user", [{"type": "tool_result", "content": None}]),
+        claude_row(
+            "assistant",
+            [
+                {"type": "text", "text": "explain first"},
+                {"type": "tool_use", "name": "later_tool", "input": {}},
+            ],
+        ),
+    )
+    run(env, "claude-code")
+    raw = snapshots(env)[0].read_text()
+    assert raw.index("explain first") < raw.index("later_tool")
+
+
+@pytest.mark.parametrize("tool", ["codex", "claude-code"])
+def test_output_type_checked_before_length(env, tool):
+    _, repo, path = env
+    log(path, repo, tool)
+    huge = {str(n): n for n in range(2001)}
+    if tool == "codex":
+        payload = {"type": "function_call_output", "output": huge}
+        event = {"type": "response_item", "timestamp": STAMP, "payload": payload}
+    else:
+        event = claude_row("user", [{"type": "tool_result", "content": huge}])
+    append_events(path, event)
+    with pytest.raises(WorkbenchError, match="unsupported"):
+        run(env, tool)
+
+
+def test_unterminated_context_tag_is_kept(env):
+    _, repo, path = env
+    log(path, repo)
+    append_events(path, codex_message("<environment_context> is the tag I mean"))
+    run(env, "codex")
+    assert "the tag I mean" in snapshots(env)[0].read_text()
+
+
+def test_newer_snapshot_format_asks_for_upgrade(env):
+    b, _, path = env
+    path.write_text("notes")
+    run(env)
+    (snapshot,) = snapshots(env)
+    data = snapshot.read_bytes()
+    snapshot.write_bytes(
+        data.replace(b"format_version: 1", b"format_version: 2\nfuture: x")
+    )
+    with pytest.raises(UnsupportedFormatError, match="upgrade"):
+        sessions.validate(b, snapshot)
+    assert "format_unsupported" in {f.code for f in diagnose(b)}
+
+
+def test_tool_folder_replaced_by_file(env):
+    b = env[0]
+    base = b.home / "sources/work/conversations"
+    base.mkdir(parents=True, exist_ok=True)
+    (base / "codex").write_text("not a directory")
+    (finding,) = [f for f in diagnose(b) if f.code == "session_invalid"]
+    assert "conversations/codex" in finding.message
+
+
+def test_link_during_check_is_an_access_error(env, monkeypatch):
+    def linked(path):
+        raise ProjectError("link")
+
+    monkeypatch.setattr(sessions, "_plain_stat", linked)
+    with pytest.raises(VaultAccessError):
+        sessions.inspect_file(env[2], 10)
+
+
+def test_doctor_names_the_broken_snapshot(env):
+    b, _, path = env
+    path.write_text("notes")
+    run(env)
+    (snapshot,) = snapshots(env)
+    snapshot.write_text("tampered")
+    (finding,) = [f for f in diagnose(b) if f.code == "session_invalid"]
+    assert snapshot.name in finding.message and "tampered" not in finding.message
+
+
+def test_parent_relative_input(env, monkeypatch):
+    _, repo, path = env
+    path.write_text("notes")
+    monkeypatch.chdir(repo)
+    run((env[0], repo, Path("../log.txt")))
+    assert len(snapshots(env)) == 1

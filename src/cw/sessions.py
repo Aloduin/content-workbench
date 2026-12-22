@@ -18,7 +18,13 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .config import load_settings
 from .database import database
-from .exceptions import OperationBusyError, VaultAccessError, WorkbenchError
+from .exceptions import (
+    OperationBusyError,
+    ProjectError,
+    VaultAccessError,
+    WorkbenchError,
+)
+from .formats import check_format_version
 from .indexer import digest, document_id
 from .manifest import build_manifest, upsert_manifest
 from .models import parse_yaml
@@ -55,10 +61,13 @@ def key(vault, tool, project, task_key, identity, body_hash):
 
 
 def inspect_file(path, limit):
-    for part in reversed(path.parents):
-        if not stat.S_ISDIR(_plain_stat(part).st_mode):
-            raise VaultAccessError("Invalid directory")
-    info = _plain_stat(path)
+    try:
+        for part in reversed(path.parents):
+            if not stat.S_ISDIR(_plain_stat(part).st_mode):
+                raise VaultAccessError("Invalid directory")
+        info = _plain_stat(path)
+    except ProjectError:
+        raise VaultAccessError("Links and reparse points are not allowed") from None
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > limit:
         raise VaultAccessError("Expected a single regular file within the size limit")
     return info
@@ -90,7 +99,7 @@ def read_checked(path, limit):
 def external(path, home):
     path = path.absolute()
     if path.anchor.startswith("\\\\") or any(
-        ":" in p or p.endswith((" ", ".")) for p in path.parts[1:]
+        ":" in p or (p != ".." and p.endswith((" ", "."))) for p in path.parts[1:]
     ):
         raise VaultAccessError("Invalid local session path")
     try:
@@ -125,6 +134,10 @@ def folder(b, tool):
 
 def candidates(b, tool):
     base = folder(b, tool)
+    for part in (base.parent, base):
+        if part.exists() and not part.is_dir():
+            relative = part.relative_to(b.home).as_posix()
+            raise WorkbenchError(f"{relative} must be a directory")
     if base.exists():
         for path in sorted(base.iterdir()):
             if NAME.fullmatch(path.name):
@@ -138,11 +151,11 @@ def validate(b, path):
     try:
         start, header, body = re.split(r"(?m)^---\n", raw.decode(), maxsplit=2)
         data = parse_yaml(header)
-        if (
-            start
-            or not isinstance(data, dict)
-            or set(data) != set(Snapshot.model_fields)
-        ):
+        if start or not isinstance(data, dict):
+            raise ValueError
+        # Before the field check: a newer layout may add fields.
+        check_format_version("session", data.get("format_version"))
+        if set(data) != set(Snapshot.model_fields):
             raise ValueError
         meta = Snapshot.model_validate(data)
         prefix = NAME.fullmatch(path.name).group(1)
@@ -207,9 +220,21 @@ def rename_exclusive(temp: Path, target: Path) -> None:
     libc = ctypes.CDLL(None, use_errno=True)
     src, dst = os.fsencode(temp), os.fsencode(target)
     if sys.platform == "linux" and hasattr(libc, "renameat2"):
-        result = libc.renameat2(-100, src, -100, dst, 1)  # AT_FDCWD, RENAME_NOREPLACE
+        rename = libc.renameat2
+        rename.argtypes = [
+            ctypes.c_int,
+            ctypes.c_char_p,
+            ctypes.c_int,
+            ctypes.c_char_p,
+            ctypes.c_uint,
+        ]
+        rename.restype = ctypes.c_int
+        result = rename(-100, src, -100, dst, 1)  # AT_FDCWD, RENAME_NOREPLACE
     elif sys.platform == "darwin" and hasattr(libc, "renamex_np"):
-        result = libc.renamex_np(src, dst, 4)  # RENAME_EXCL
+        rename = libc.renamex_np
+        rename.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+        rename.restype = ctypes.c_int
+        result = rename(src, dst, 4)  # RENAME_EXCL
     else:
         raise WorkbenchError("Exclusive rename unavailable on this platform")
     if result:
