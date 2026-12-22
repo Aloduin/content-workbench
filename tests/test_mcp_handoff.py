@@ -3,8 +3,10 @@
 import asyncio
 import json
 import os
+import subprocess
 import sys
 import tomllib
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -179,7 +181,10 @@ def test_handoff_crosses_two_server_processes(home, repo):
         async with (
             stdio_client(params) as (read, write),
             ClientSession(
-                read, write, client_info=Implementation(name=client, version="1")
+                read,
+                write,
+                read_timeout_seconds=timedelta(seconds=60),
+                client_info=Implementation(name=client, version="1"),
             ) as connected,
         ):
             await connected.initialize()
@@ -250,3 +255,18 @@ def test_client_config_snippets_parse(home):
 )
 def test_client_config_usage_errors(args):
     assert runner.invoke(app, ["client-config", *args]).exit_code == 2
+
+
+def test_git_never_inherits_the_protocol_stdin(home, repo, monkeypatch):
+    # Under `serve-mcp` stdin is the JSON-RPC pipe that the server is blocked
+    # reading; a child that inherits it can hang on Windows.
+    calls = []
+
+    def fake_run(command, **kwargs):
+        calls.append(kwargs.get("stdin"))
+        return subprocess.CompletedProcess(command, 1, b"", b"")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    payload(call(home, repo, "record_handoff", {"goal": "g", "task": TASK}))
+    runner.invoke(app, ["doctor", "--vault", "work"])
+    assert len(calls) >= 2 and set(calls) == {subprocess.DEVNULL}

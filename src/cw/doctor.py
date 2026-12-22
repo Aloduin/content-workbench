@@ -379,6 +379,7 @@ def _git(binding: Binding, *args: str) -> subprocess.CompletedProcess | None:
     try:
         return subprocess.run(
             ["git", "-C", str(binding.home), *args],
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             timeout=15,
