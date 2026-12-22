@@ -26,6 +26,13 @@ from .llm import RemoteDisclosure
 app = typer.Typer(no_args_is_help=True, help="Local-first context asset management.")
 Home = Annotated[Path | None, typer.Option("--home", envvar="CW_HOME")]
 Vault = Annotated[str | None, typer.Option("--vault", help="personal or work")]
+ProjectDir = Annotated[
+    Path | None,
+    typer.Option(
+        "--project-dir",
+        help="Directory to search for .cw/project.yaml (default: current directory).",
+    ),
+]
 
 
 def fail(exc: Exception) -> None:
@@ -218,6 +225,7 @@ def review_reject(
 def doctor(
     home: Home = None,
     vault: Vault = None,
+    project_dir: ProjectDir = None,
     *,
     as_json: Annotated[bool, typer.Option("--json", help="Print JSON.")] = False,
 ) -> None:
@@ -228,7 +236,7 @@ def doctor(
         typer.echo(f"{type(exc).__name__}: {exc}", err=True)
         raise typer.Exit(2) from exc
     try:
-        findings = diagnostics.diagnose(binding)
+        findings = diagnostics.diagnose(binding, project_dir or Path.cwd())
     except (WorkbenchError, OSError, sqlite3.Error) as exc:
         # Unauthorized or unreadable data stops the run; it is never a warning.
         fail(exc)
@@ -480,6 +488,14 @@ def compose(
     add_l1: Annotated[list[str] | None, typer.Option("--add-l1")] = None,
     add_l2: Annotated[list[str] | None, typer.Option("--add-l2")] = None,
     token_budget: Annotated[int | None, typer.Option("--token-budget")] = None,
+    project_dir: ProjectDir = None,
+    task_name: Annotated[
+        str | None,
+        typer.Option(
+            "--task-name",
+            help="Logical task within the declared project (default: Git branch).",
+        ),
+    ] = None,
     export: Annotated[Path | None, typer.Option("--export")] = None,
     copy: Annotated[
         bool,
@@ -505,6 +521,8 @@ def compose(
             add_l2_doc_ids=list(add_l2 or []),
             l3_mode=l3_mode,  # type: ignore[arg-type]
             token_budget=token_budget,
+            project_dir=project_dir or Path.cwd(),
+            task=task_name,
         )
         result = compiler.compile_context(binding, req, confirm=confirm_remote)
         export_info: dict[str, object] | None = None
@@ -568,6 +586,16 @@ def compose(
     console.print(table)
     for warning in dbg.warnings:
         console.print(f"WARNING: {warning}")
+    if dbg.project:
+        parts = [
+            f"project={dbg.project['project'] or '-'}",
+            f"task_key={dbg.project['task_key'] or '-'} ({dbg.project['task_source']})",
+        ]
+        if dbg.project["default_recipe_applied"]:
+            parts.append("default_recipe applied")
+        if dbg.project["diagnostics"]:
+            parts.append("diagnostics=" + ",".join(dbg.project["diagnostics"]))  # type: ignore[arg-type]
+        console.print("Project: " + " | ".join(parts))
     if export_info is not None:
         console.print(f"Exported: {export_info['exported_path']}")
     if clipboard_info is not None:
@@ -662,10 +690,11 @@ def read_doc_cmd(
 def serve_mcp_cmd(
     home: Home = None,
     vault: Vault = None,
+    project_dir: ProjectDir = None,
 ) -> None:
     """Start a FastMCP stdio server permanently bound to a single Vault."""
     try:
         binding = bind(workspace(home), vault)
-        mcp_server.serve_mcp(binding)
+        mcp_server.serve_mcp(binding, project_dir or Path.cwd())
     except (WorkbenchError, OSError, sqlite3.Error) as exc:
         fail(exc)

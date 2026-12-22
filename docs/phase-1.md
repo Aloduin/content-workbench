@@ -55,4 +55,16 @@
 
 Doctor 可以只读检查已完成检查点且无辅助文件的 WAL 索引。若发现 SQLite 的 `-wal`、`-shm`、`-journal` 文件或检查期间索引发生变化，返回 `index_unreadable` 并退出 1。等待数据库正常关闭后重试，切勿手工删除日志文件。
 
-M1.1 尚未包含 `--project-dir`、`.cw/project.yaml`、交接单和会话快照检查，将随 M1.3–M1.5 同步加入。
+`--project-dir <dir>`（缺省为当前目录）额外检查 `.cw/project.yaml`（M1.3）：声明格式与大小、链接与硬链接、`vault` 是否与 `--vault` 一致（不符报 `project_vault_mismatch`）、`default_recipe` 是否为本 Vault 的 `active` Recipe（`default_recipe_unusable`），项目在本 Vault 没有 `active` Background 或 History 时给出警告，并显示默认任务的解析结果。找不到声明只提示。该检查不写任何文件。
+
+项目诊断的 JSON `exit_code` 与进程退出码一致。若多项检查失败，取最高退出码。
+
+| 条件 | 诊断码 | 退出码 |
+| --- | --- | --- |
+| 指定目录不存在或指向普通文件 | `project_directory_invalid` | 2 |
+| 权限或 I/O 问题导致无法检查项目目录 | `project_directory_unavailable` | 1 |
+| 声明版本超出支持范围 | `format_unsupported` | 1 |
+| 声明内容非法或发现不允许的链接 | `project_declaration_invalid` | 1 |
+| 声明与绑定 Vault 不符 | `project_vault_mismatch` | 1 |
+
+交接单和会话快照检查尚未包含，将随 M1.4–M1.5 同步加入。
