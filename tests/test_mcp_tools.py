@@ -165,6 +165,8 @@ def test_mcp_tool_schemas_forbid_vault_param_and_state_trust_boundaries(home):
         "read_doc",
         "search_assets",
         "propose_history_snapshot",
+        "get_work_state",
+        "record_handoff",
     }
 
     # No MCP tool may accept an external 'vault' parameter

@@ -95,4 +95,4 @@ redaction: {extra_patterns: []}
 
 分配次序为必需 L1、必需参考内容、交接单、其他可选项。交接单按新到旧整份纳入或整份排除。Debugger 的 `work_state.diagnostics` 可能为 `disabled`、`no_project`、`no_task_key`、`expired`、`budget_exceeded`、`invalid`（文件损坏或版本过高，已忽略）、`source_unavailable`（会话引用在 M1.5 前无法核验）。链接、多硬链接文件或路径形态的 `session_ref` 会使编译失败。`created_at` 超前两天以上或有效期超过 3650 天的文件按损坏处理。读取时会再次脱敏，手工或同步写入的疑似密钥不进入上下文包，并给出警告。写入要求单份不超过 `max_tokens_per_note`，且连同外层标签不超过 `max_tokens_total`。
 
-写入入口（`record_handoff`）在下一阶段提供。写入时先脱敏，再在任务锁内核对 `previous_handoff_id`；脱敏不保证清除全部敏感信息，`state/` 随 Vault 同步前应抽查。
+Agent 经 MCP `record_handoff` / `get_work_state` 读写（见 [Phase 5](phase-5.md)），尚无命令行写入入口。写入时先脱敏，再在任务锁内核对 `previous_handoff_id`；脱敏不保证清除全部敏感信息，`state/` 随 Vault 同步前应抽查。

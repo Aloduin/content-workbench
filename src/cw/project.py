@@ -274,6 +274,7 @@ def git_branch(directory: Path) -> str | None:
     try:
         done = subprocess.run(
             ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+            stdin=subprocess.DEVNULL,
             cwd=directory,
             # Hooks can export repository paths, discovery limits and config overrides.
             env={

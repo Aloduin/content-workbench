@@ -80,6 +80,7 @@ flowchart TD
 | `tokenizer.py`、`renderer.py` | 估算 Token、转义动态文本、按协议渲染正文 | 默认 cl100k_base，最终整包复核 |
 | `review.py`、`operations.py`、`yamledit.py` | 草稿审批、互斥锁与恢复记录、保留原文的 YAML 标量替换 | 仅 CLI 提供，要求真实终端，MCP 不导入。确认先于写入，写前复核全部输入 |
 | `project.py` | 读取 `.cw/project.yaml`、解析逻辑任务与 `task_key`、生成目录 slug | 声明按不可信输入处理，不授予权限，`vault` 与绑定不符时拒绝。只读，仅以参数列表调用 `git rev-parse` |
+| `clients.py` | 记录已核实的客户端握手名称，打印配置片段 | 只输出文本，不写文件，不授予权限 |
 | `handoff.py`、`redaction.py` | 交接单写入、读取复核与冲突检测，写前脱敏 | 交接单按不可信数据处理，不进索引和 L1。任务锁文件位于 `operations/<vault>/` 之外 |
 | `formats.py`、`doctor.py` | 声明各类文件支持的 `format_version` 区间，执行只读体检 | 高于上限 fail-closed 并提示升级。体检用只读连接，不联网、不建文件、不修复 |
 

@@ -10,6 +10,7 @@ from rich.table import Table
 
 from . import (
     cache,
+    clients,
     compiler,
     distiller,
     indexer,
@@ -699,6 +700,19 @@ def read_doc_cmd(
     typer.echo(res.notice)
     typer.echo("---")
     typer.echo(res.content)
+
+
+@app.command("client-config")
+def client_config_cmd(
+    client: Annotated[str, typer.Argument(help="claude-code or codex")],
+    vault: Vault = None,
+) -> None:
+    """Print an MCP configuration snippet and agent guidance. Writes nothing."""
+    if client not in ("claude-code", "codex"):
+        raise typer.BadParameter("Expected claude-code or codex")
+    if vault not in ("personal", "work"):
+        raise typer.BadParameter("Select --vault personal or --vault work")
+    typer.echo(clients.render_client_config(client, vault))  # type: ignore[arg-type]
 
 
 @app.command("serve-mcp")

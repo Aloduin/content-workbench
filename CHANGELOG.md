@@ -6,12 +6,17 @@
 
 ### 新增功能
 
+- **M1.7（部分）· MCP 交接工具与客户端配置**（V1.3 §06）
+  - 新增 MCP `record_handoff` 与 `get_work_state`。两者没有 vault 或路径参数，按仓库声明和任务定位交接单；声明无效或 Vault 不符时拒绝。`tool` 取自握手名称（`claude-code`、`codex-mcp-client`，其他记为 `other`）。
+  - 新增 `cw client-config claude-code|codex --vault <v>`，只打印配置片段与 Agent 指引。Codex 片段用 `env_vars` 转发 `CW_HOME` 与 `TIKTOKEN_CACHE_DIR`。
+  - 两个交接工具拒绝未知参数名，参数校验错误不回显输入值。`get_work_state` 返回 `write_blocked`。
+  - Server instructions 说明交接单未经审核及读取、合并、提交前序的顺序。Hook 与 `--with-hooks` 尚未实现。
 - **M1.4 · 工作状态层（交接单）**（V1.3 §04）
   - 新增 `state/<vault>/<项目 slug>/<任务 slug>/` 交接单：独占新建、不覆盖，不进索引、检索、L1 和 review。写入在任务级跨进程锁内核对 `previous_handoff_id`，不一致返回 `handoff_conflict`，读者看不到半份文件。
   - 新增共用脱敏器，写入前替换私钥、常见密钥与 Token、JWT、URL 凭据、`.env` 样式赋值和用户主目录路径，读取时再次脱敏，只报告命中次数。`settings.yaml` 可用 `redaction.extra_patterns` 追加规则。脱敏是尽力而为。
   - 编译在参考资料与 `<current_task>` 之间加入 `<work_state trust_level="unreviewed_work_state">`。预算次序为必需 L1、必需参考内容、交接单、其他可选项，整份纳入或排除。`settings.yaml` 的 `work_state` 可调 `ttl_days`（14）、`max_notes`（1，最多 3）、`max_tokens_per_note` 与 `max_tokens_total`（均为 1000）。写入时两项都要满足，后者含外层标签。路径形态的 `session_ref` 使编译失败，时间不可信的文件按损坏处理。
   - 新增 `cw compose --work-state on|off`、MCP `compile_context` 的 `include_work_state`。Debugger 与上下文包记录纳入的交接单 ID、tool、时间和内容哈希及排除原因。`cw doctor` 统计过期交接单，报告损坏或版本过高的文件。
-  - 本阶段只提供内部写入接口，命令行和 MCP 尚无写入入口，`record_handoff` / `get_work_state` 在下一阶段提供。带 `session_ref` 的交接单在 M1.5 前标记 `source_unavailable`，不渲染引用。
+  - 写入入口为上述 MCP 工具，没有命令行写入命令。带 `session_ref` 的交接单在 M1.5 前标记 `source_unavailable`，不渲染引用。
 - **M1.3 · 项目声明与逻辑任务**（V1.3 §03）
   - 修复项目目录联接、空 `.cw/` 遮挡父级声明、Windows 盘符任务名和 Git 环境变量影响分支选择的问题。读取时校验声明路径与已打开文件的身份。
   - Python 编译入口默认检查当前目录，MCP 在创建时固定查找目录。`doctor` 按结构化错误码区分声明、版本和 Vault 错误。指定目录不存在或为文件时返回 `project_directory_invalid`（退出码 2），无法读取目录时返回 `project_directory_unavailable`（退出码 1）。
@@ -31,6 +36,8 @@
   - `--project-dir`、`.cw/project.yaml` 检查已随 M1.3 加入，交接单与会话快照检查随 M1.4–M1.5 加入。
 
 ### 修复
+
+- git 子进程不再继承标准输入。在部分 Windows 环境上，`serve-mcp` 中解析分支名会因继承协议管道而长时间阻塞（M1.3 起存在）。
 
 - 深层嵌套的 `.cw/project.yaml` 按无效声明拒绝，不再以 `RecursionError` 崩溃（M1.3 遗留）。
 
