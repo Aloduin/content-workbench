@@ -333,9 +333,13 @@ def describe_work_state(
         f"Unsupported-format handoff note, writing is blocked: {line}"
         for line in found.unsupported
     )
+    from .sessions import available
+
     notes: list[dict[str, object]] = []
     for stored in found.valid:
         note = stored.note
+        if not available(binding, note):
+            warnings.append("source_unavailable")
         # A hand edit or a lowered limit; never flood the caller.
         if estimate_tokens(render_handoff_item(note)) > limit:
             warnings.append(

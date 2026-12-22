@@ -477,6 +477,42 @@ def test_session_reference_is_marked_unverified(home, repo):
     assert "doc-x" not in result.rendered_context
 
 
+def test_session_reference_and_light_restore(home, repo, tmp_path):
+    from cw.doctor import diagnose
+    from cw.sessions import import_session
+
+    binding = bind(home, "work")
+    path = tmp_path / "manual.txt"
+    path.write_text("not for automatic injection")
+    doc = import_session(binding, path, "manual", repo, TASK, lambda _: True)
+    recorded = record(home, repo)
+    note = folder(home) / f"{recorded.id}.md"
+    rewrite(note, session_ref=doc["doc_id"], session_content_hash=doc["content_hash"])
+    result = compile_in(home, repo)
+    assert not result.debugger.work_state["diagnostics"]
+    assert "not for automatic injection" not in result.rendered_context
+    rewrite(note, session_content_hash="sha256:" + "0" * 64)
+    with pytest.raises(VaultAccessError):
+        compile_in(home, repo)
+    rewrite(note, session_content_hash=doc["content_hash"])
+    (snapshot,) = (home / "sources/work/conversations/manual").glob("*.md")
+    snapshot.write_bytes(snapshot.read_bytes() + b"tamper")
+    errors = {f.code for f in diagnose(binding) if f.severity == "error"}
+    assert {"session_invalid", "session_reference_invalid"} <= errors
+    snapshot.unlink()
+    assert (
+        "source_unavailable"
+        in compile_in(home, repo).debugger.work_state["diagnostics"]
+    )
+    assert any(
+        f.code == "source_unavailable" and f.severity == "warning"
+        for f in diagnose(binding)
+    )
+    rewrite(note, session_ref=doc["doc_id"].replace("doc-work-", "doc-personal-"))
+    with pytest.raises(VaultAccessError):
+        compile_in(home, repo)
+
+
 # --- doctor, init and CLI -----------------------------------------------------------
 
 

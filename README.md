@@ -65,9 +65,10 @@ V1.1、已采纳的 V1.2 与 V1.3 增量修订共同构成当前实施基线。�
 | 阶段 | 状态 |
 | --- | --- |
 | M1.1 格式版本与只读 doctor、M1.2 `cw review`（互斥审批与中断恢复）、M1.3 `.cw/project.yaml` 与逻辑任务、M1.4 工作状态层、MCP 交接工具与基础客户端配置（自 M1.7 提前） | 已实现（未发布） |
-| M1.5 会话导入、M1.6 state promote 与 from-session、M1.7 经核实的 Hook、M1.8 恢复与验收 | 待实现 |
+| M1.5 手动导入会话快照 | 本分支实现，未发布 |
+| M1.6 state promote 与 from-session、M1.7 经核实的 Hook、M1.8 恢复与验收 | 待实现 |
 
-未实现阶段的命令和配置不属于现行行为。`sources/` 对所有现有入口仍严格只读，M1.5 的 `cw import-session` 合入后才会成为唯一的独占新建例外。
+本分支可用 `uv run cw import-session session.jsonl --vault work --tool codex --task feat/demo` 导入单个外部文件。仅此 CLI 命令可在绑定业务区的 `sources/<vault>/conversations/` 独占新建脱敏快照。同步前请人工抽查。格式、授权、离线要求与重试见 [Phase 1](docs/phase-1.md#手动导入会话快照)。未实现阶段的命令和配置不属于现行行为。
 
 ## 验收目标
 

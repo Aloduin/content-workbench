@@ -82,6 +82,7 @@ flowchart TD
 | `project.py` | 读取 `.cw/project.yaml`、解析逻辑任务与 `task_key`、生成目录 slug | 声明按不可信输入处理，不授予权限，`vault` 与绑定不符时拒绝。只读，仅以参数列表调用 `git rev-parse` |
 | `clients.py` | 记录已核实的客户端握手名称，打印配置片段 | 只输出文本，不写文件，不授予权限 |
 | `handoff.py`、`redaction.py` | 交接单写入、读取复核与冲突检测，写前脱敏 | 交接单按不可信数据处理，不进索引和 L1。任务锁文件位于 `operations/<vault>/` 之外 |
+| `session_logs.py`、`sessions.py` | 解析 Claude Code 和 Codex 日志、逐条脱敏、核验项目与快照引用，导入后刷新 L2 | 仅 CLI 导入。持有 Vault 锁时在目标目录写临时文件，独占重命名发布。索引失败可按完整去重键重试 |
 | `formats.py`、`doctor.py` | 声明各类文件支持的 `format_version` 区间，执行只读体检 | 高于上限 fail-closed 并提示升级。体检用只读连接，不联网、不建文件、不修复 |
 
 入口依赖业务模块，业务模块依赖模型、权限和存储接口。底层模块不反向调用 CLI，也不读取客户端传入的 Vault。核心调用形式为 `compile_context(binding, request) -> CompileResult`，binding 由进程内部创建，独立于可序列化的 CompileRequest。
