@@ -34,7 +34,8 @@ def create_mcp_server(binding: Binding, project_dir: Path | None = None) -> Fast
         )
 
     bound_binding = binding
-    bound_project_dir = project_dir
+    # Freeze relative paths at startup without following links before validation.
+    bound_project_dir = (project_dir or Path.cwd()).absolute()
     mcp = FastMCP(
         name=f"context-workbench-{bound_binding.vault}",
         instructions=SERVER_INSTRUCTIONS,

@@ -7,6 +7,8 @@
 ### 新增功能
 
 - **M1.3 · 项目声明与逻辑任务**（V1.3 §03）
+  - 修复项目目录联接、空 `.cw/` 遮挡父级声明、Windows 盘符任务名和 Git 环境变量影响分支选择的问题。读取时校验声明路径与已打开文件的身份。
+  - Python 编译入口默认检查当前目录，MCP 在创建时固定查找目录。`doctor` 按结构化错误码区分声明、版本和 Vault 错误。指定目录不存在或为文件时返回 `project_directory_invalid`（退出码 2），无法读取目录时返回 `project_directory_unavailable`（退出码 1）。
   - 新增仓库声明文件 `.cw/project.yaml`（`format_version`、`vault`、`project`、可选 `default_recipe`）。按不可信输入处理：只接受 4 KiB 以内的普通文件，拒绝符号链接、目录联接和多硬链接，严格校验并拒绝重复键与未知字段，`vault` 只用于与启动绑定核对，`default_recipe` 只能是绑定 Vault 内的裸 ID。从 `--project-dir`（缺省为当前目录）向上查找到 Git 仓库根为止，不在仓库中时只检查该目录，每次调用重新读取。
   - 新增逻辑任务：显式 `task` 优先，否则以参数列表（不经 Shell）执行 `git rev-parse --abbrev-ref HEAD` 取分支名。detached HEAD、未提交、非 Git 目录和 Git 不可用时无默认任务。显式空值或非法值（绝对路径、空段、点段、反斜杠、控制与不可见字符、百分号编码）直接报错，不回退。`task_key` 为 `project/task`。目录名用的 slug 加短哈希已提供，供 M1.4 使用。
   - `compile_context`、`cw compose` 与 MCP 共用同一降级矩阵：无声明时照常编译并记录 `no_project`；有声明但无任务记录 `no_task_key`；声明无效或 Vault 不符时拒绝编译；未指定 Recipe 时采用 `default_recipe`，显式参数优先。Debugger 新增 `project` 字段（项目、`task_key`、来源、诊断，不含路径）。M1.3 的 `task` 不改变上下文包内容，交接单随 M1.4 注入。

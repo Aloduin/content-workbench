@@ -274,6 +274,8 @@ def test_missing_project_dir_is_an_error(tmp_path):
         " lead",
         "trail ",
         "/abs",
+        "C:/Users/demo",
+        "d:/",
         "a//b",
         "a/",
         ".",
@@ -555,7 +557,10 @@ def test_declaration_without_default_recipe_keeps_old_behaviour(workspace, repo)
     assert result.debugger.project["diagnostics"] == ["no_task_key"]
 
 
-def test_no_declaration_compiles_unchanged_and_records_no_project(workspace, repo):
+def test_no_declaration_compiles_unchanged_and_records_no_project(
+    workspace, repo, monkeypatch
+):
+    monkeypatch.chdir(repo)
     result = compile_in(workspace, repo)
     assert result.debugger.project["declared"] is False
     assert result.debugger.project["diagnostics"] == ["no_project"]
@@ -565,7 +570,7 @@ def test_no_declaration_compiles_unchanged_and_records_no_project(workspace, rep
         save_package=False,
     )
     assert plain.rendered_context == result.rendered_context
-    assert plain.debugger.project == {}
+    assert plain.debugger.project == result.debugger.project
 
 
 def test_task_does_not_change_the_package_in_m1_3(workspace, repo):
@@ -710,15 +715,40 @@ def test_mcp_rereads_declaration_on_every_request(workspace, repo):
         call()
 
 
-def test_mcp_mismatch_blocks_compile_but_not_search_or_read(workspace, repo):
+def test_mcp_mismatch_blocks_compile_but_not_search_read_or_draft(workspace, repo):
     declare(repo, vault="personal")
-    server = create_mcp_server(bind(workspace, "work"), repo)
+    source = workspace / "sources/work/documents/example.md"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text("# Details\nWORK_EXCERPT", encoding="utf8")
+    binding = bind(workspace, "work")
+    doc_id = index(binding, list_docs=True)["sources"][0]["doc_id"]
+    server = create_mcp_server(binding, repo)
     with pytest.raises(ToolError):
         run(server.call_tool("compile_context", {"task_prompt": "x"}))
     blocks = run(server.call_tool("search_assets", {"query": "DEFAULT"}))
     blocks = blocks[0] if isinstance(blocks, tuple) else blocks
     hit = json.loads(blocks[0].text)
     assert hit["id"] == "bg-default" and hit["vault"] == "work"
+
+    excerpt = payload(
+        run(server.call_tool("read_doc", {"doc_id": doc_id, "heading": "Details"}))
+    )
+    assert "WORK_EXCERPT" in excerpt["content"]
+    draft = payload(
+        run(
+            server.call_tool(
+                "propose_history_snapshot",
+                {
+                    "project": "demo",
+                    "decisions": [],
+                    "open_tasks": [],
+                    "summary": "test",
+                },
+            )
+        )
+    )
+    assert draft["status"] == "draft"
+    assert draft["saved_path"].startswith("vaults/work/histories/drafts/")
 
 
 def test_mcp_task_cannot_choose_another_project_or_vault(workspace, repo):
@@ -791,7 +821,8 @@ def test_doctor_without_declaration_is_informational(workspace, repo):
     [
         ({"vault": "personal"}, "project_vault_mismatch"),
         ({"default_recipe": "personal:r"}, "project_declaration_invalid"),
-        ({"format_version": 3}, "project_declaration_invalid"),
+        ({"format_version": 3}, "format_unsupported"),
+        ({"a is bound to b": 1}, "project_declaration_invalid"),
         ({"default_recipe": "r-absent"}, "default_recipe_unusable"),
     ],
 )
@@ -821,3 +852,126 @@ def test_doctor_does_not_read_other_vault(workspace, repo):
     declare(repo, project="demo")
     _, body = doctor(repo)
     assert "PERSONAL_ONLY" not in json.dumps(body)
+
+
+@pytest.mark.parametrize("suffix", [".", "sub"])
+def test_reject_link_in_project_path(tmp_path, repo, suffix):
+    (repo / "sub").mkdir()
+    declare(repo)
+    alias = tmp_path / "alias"
+    if os.name == "nt":
+        subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(alias), str(repo)],
+            capture_output=True,
+            check=True,
+        )
+    else:
+        alias.symlink_to(repo, target_is_directory=True)
+    with pytest.raises(ProjectError, match="link"):
+        project.resolve("work", alias / suffix, "x")
+
+
+def test_empty_cw_directory_does_not_shadow(repo, workspace):
+    (repo / ".git").mkdir()
+    sub = repo / "sub"
+    (sub / ".cw").mkdir(parents=True)
+    assert project.resolve("work", sub).diagnostics == ("no_project",)
+    assert doctor(sub)[0].exit_code == 0
+    declare(repo, default_recipe="r-default")
+    assert "DEFAULT_RECIPE_FACT" in compile_in(workspace, sub).rendered_context
+
+
+def test_default_api_directory_and_mcp_binding(workspace, repo, monkeypatch):
+    monkeypatch.chdir(repo)
+    binding = bind(workspace, "work")
+    server = create_mcp_server(binding)
+    request = CompileRequest(task_prompt="x", task="feat/x")
+
+    def compile_here():
+        return compile_context(binding, request, save_package=False).debugger.project
+
+    assert compile_here()["diagnostics"] == ["no_project"]
+    declare(repo)
+    assert compile_here()["task_key"] == "demo/feat/x"
+    declare(repo, vault="personal")
+    with pytest.raises(ProjectError):
+        compile_here()
+    monkeypatch.chdir(workspace)
+    with pytest.raises(ToolError, match="is bound to"):
+        run(server.call_tool("compile_context", {"task_prompt": "x"}))
+
+
+@needs_git
+def test_git_environment_cannot_select_other_repository(repo, tmp_path, monkeypatch):
+    other = tmp_path / "other"
+    other.mkdir()
+    git_repo(repo, "local")
+    git_repo(other, "other")
+    declare(repo)
+    for key, path in {
+        "GIT_DIR": other / ".git",
+        "GIT_WORK_TREE": other,
+        "GIT_COMMON_DIR": other / ".git",
+        "GIT_INDEX_FILE": other / ".git/index",
+    }.items():
+        monkeypatch.setenv(key, str(path))
+    assert project.resolve("work", repo).task.task_key == "demo/local"
+    assert project.resolve("work", repo, "fixed").task.task_key == "demo/fixed"
+
+
+@pytest.mark.parametrize("is_file", [True, False])
+def test_doctor_directory_usage_error(workspace, repo, is_file):
+    path = repo / "invalid"
+    if is_file:
+        path.touch()
+    result, body = doctor(path)
+    assert result.exit_code == body["exit_code"] == 2
+    assert "project_directory_invalid" in codes(body, "error")
+
+
+def test_declaration_replaced_during_open(repo, monkeypatch):
+    path = declare(repo)
+    original = os.open
+
+    def swapped(file, *args, **kwargs):
+        if Path(file) == path:
+            path.rename(path.with_suffix(".old"))
+            declare(repo, project="another")
+        return original(file, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", swapped)
+    with pytest.raises(ProjectError, match="changed"):
+        project.load_declaration(repo)
+
+
+def test_directory_resolution_loop(repo, monkeypatch):
+    def loop(*args, **kwargs):
+        raise RuntimeError("Symlink loop")
+
+    monkeypatch.setattr(Path, "resolve", loop)
+    with pytest.raises(ProjectError):
+        project.find_declaration_dir(repo)
+
+
+def test_doctor_unreadable_directory_is_incomplete(workspace, repo, monkeypatch):
+    original = Path.lstat
+
+    def denied(path):
+        if path == repo:
+            raise PermissionError
+        return original(path)
+
+    monkeypatch.setattr(Path, "lstat", denied)
+    result, body = doctor(repo)
+    assert result.exit_code == body["exit_code"] == 1
+    assert "project_directory_unavailable" in codes(body, "error")
+
+
+def test_unusable_cw_entry_cannot_shadow_declaration(repo):
+    (repo / ".git").mkdir()
+    declare(repo)
+    sub = repo / "sub"
+    sub.mkdir()
+    (sub / ".cw").touch()
+    with pytest.raises(ProjectError):
+        project.resolve("work", sub)

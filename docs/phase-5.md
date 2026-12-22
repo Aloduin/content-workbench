@@ -36,7 +36,7 @@ uv run cw serve-mcp --vault personal
 | `search_assets` | `query`, `asset_type?`, `limit=5` | SQL 层与磁盘哈希双重校验，仅搜索绑定 Vault 与授权 `shared` verified Skill |
 | `propose_history_snapshot` | `project`, `decisions`, `open_tasks`, `summary`, `title?`, `previous_snapshot_id?`, `open_questions?`, `tags?` | 仅在 `vaults/<bound_vault>/histories/drafts/` 独占新建 `status: draft` 快照，绝不覆盖或修改当前 `active` 快照 |
 
-`cw serve-mcp --vault <vault> [--project-dir <dir>]` 中的 `--project-dir` 只决定到哪里查找 `.cw/project.yaml`（缺省为进程工作目录），不改变绑定的 Vault，也不授予任何权限。声明中的 `vault` 与启动绑定不一致时，`compile_context` 被拒绝，`search_assets`、`read_doc` 与 `propose_history_snapshot` 不受影响。在不可信的第三方仓库里启用 MCP 有提示注入风险，建议只在自己的仓库中以项目级配置启用。
+`cw serve-mcp --vault <vault> [--project-dir <dir>]` 中的 `--project-dir` 只决定到哪里查找 `.cw/project.yaml`（缺省为进程工作目录），不改变绑定的 Vault，也不授予任何权限。Python 入口 `create_mcp_server(binding)` 同样在启动时固定当前目录，相对目录也以启动目录为基准。每次编译重新读取声明并解析任务。声明中的 `vault` 与启动绑定不一致时，`compile_context` 被拒绝，`search_assets`、`read_doc` 与 `propose_history_snapshot` 不受影响。在不可信的第三方仓库里启用 MCP 有提示注入风险，建议只在自己的仓库中以项目级配置启用。
 
 ## 3. 真实场景对照验收清单（V1.1 第 9.7 节）
 

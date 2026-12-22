@@ -63,7 +63,9 @@ class Finding:
 
 
 def exit_code(findings: list[Finding]) -> int:
-    """0 for pass or warnings only, 1 when any data error was found."""
+    """Usage errors take precedence over incomplete checks and bad data."""
+    if any(f.code == "project_directory_invalid" for f in findings):
+        return 2
     return 1 if any(f.severity == "error" for f in findings) else 0
 
 
@@ -169,12 +171,7 @@ def _check_project(
     try:
         context = resolve(binding.vault, project_dir)
     except ProjectError as exc:
-        code = (
-            "project_vault_mismatch"
-            if "is bound to" in str(exc)
-            else "project_declaration_invalid"
-        )
-        add("error", code, str(exc))
+        add("error", exc.code, str(exc))
         return
     declaration = context.declaration
     if declaration is None:

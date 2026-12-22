@@ -51,6 +51,10 @@ uv run cw compose --vault work --recipe recipe-tech-solution --task "评审方�
 
 ## 5. 项目声明与逻辑任务（M1.3）
 
+`compile_context` 未传 `project_dir` 时从调用时的当前目录查找。查找会逐级检查入口目录和祖先，拒绝符号链接、Windows 目录联接及其他重解析点。普通 `.cw/` 目录缺少 `project.yaml` 时继续在允许范围内向上查找。读取声明时复核文件句柄与路径是否指向同一普通文件。
+
+默认分支查询在已校验的目录运行，子进程不继承 `GIT_*` 环境变量，防止 Git Hook 将查询指向其他仓库。任务名拒绝 Windows 盘符路径，包括 `C:/work` 和 `C:work`。
+
 在仓库根目录放置 `.cw/project.yaml`（随仓库提交，不含路径或密钥）：
 
 ```yaml

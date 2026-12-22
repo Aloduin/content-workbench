@@ -33,7 +33,7 @@ from .models import (
     load_asset,
 )
 from .operations import stable_vault
-from .project import ProjectContext, resolve, validate_task_name
+from .project import resolve
 from .renderer import (
     escape_xml_text,
     render_background_item,
@@ -62,8 +62,7 @@ class CompileRequest(BaseModel):
     add_l2_doc_ids: list[Identifier] = Field(default_factory=list)
     l3_mode: Literal["off", "auto", "force"] | None = None
     token_budget: int | None = Field(default=None, gt=0)
-    # V1.3 §03: where to look for .cw/project.yaml, and the logical task name. Callers
-    # that pass no project_dir get the pre-V1.3 behaviour (no repository lookup).
+    # Omitted directories use the working directory at compile time.
     project_dir: Path | None = None
     task: str | None = None
 
@@ -335,16 +334,13 @@ def compile_context(
     l3_manifests: list[DocumentManifest] = []
 
     # V1.3 §03: an invalid declaration or Vault mismatch rejects before anything is read.
-    project_ctx: ProjectContext | None = None
-    recipe_id = request.recipe_id
-    recipe_from_project = False
-    if request.project_dir is not None:
-        project_ctx = resolve(binding.vault, request.project_dir, request.task)
-        if recipe_id is None and project_ctx.default_recipe is not None:
-            recipe_id = project_ctx.default_recipe
-            recipe_from_project = True
-    elif request.task is not None:
-        validate_task_name(request.task)
+    project_ctx = resolve(
+        binding.vault, request.project_dir or Path.cwd(), request.task
+    )
+    recipe_from_project = (
+        request.recipe_id is None and project_ctx.default_recipe is not None
+    )
+    recipe_id = project_ctx.default_recipe if recipe_from_project else request.recipe_id
 
     with stable_vault(binding), database(binding.home) as db:
         # Step 1: Load optional Recipe and determine effective target / route / budget.
@@ -984,11 +980,7 @@ def compile_context(
         cache=cache_info,
         versions=versions_info,
         warnings=warnings,
-        project=(
-            project_ctx.report(recipe_applied=recipe_from_project)
-            if project_ctx is not None
-            else {}
-        ),
+        project=project_ctx.report(recipe_applied=recipe_from_project),
     )
 
     compiled_at = datetime.now(UTC).isoformat()

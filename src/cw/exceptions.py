@@ -13,6 +13,10 @@ class UnsupportedFormatError(WorkbenchError):
 class ProjectError(WorkbenchError):
     """An invalid project declaration, task name, or a Vault mismatch."""
 
+    def __init__(self, message: str, *, code: str = "project_declaration_invalid"):
+        super().__init__(message)
+        self.code = code
+
 
 class ReviewError(WorkbenchError):
     """A review request that is not allowed or whose inputs changed."""
