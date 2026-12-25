@@ -18,12 +18,18 @@ from typing import Literal
 
 from .config import load_settings
 from .exceptions import HandoffError, UnsupportedFormatError, WorkbenchError
-from .handoff import ID_PATTERN, StoredNote, iter_task_folders, read_folder
+from .handoff import (
+    ID_PATTERN,
+    HandoffNote,
+    StoredNote,
+    iter_task_folders,
+    read_folder,
+)
 from .models import Decision, HistoryAsset, Session, Task, dump_asset, load_asset
 from .operations import stable_vault
 from .review import Entry, scan_vault
 from .sessions import find_snapshot, rename_exclusive
-from .vault import PROMOTED_PREFIX, Binding, checked_path
+from .vault import PROMOTED_PREFIX, Binding, checked_path, is_draft_history_path
 
 UNFINISHED = ("open", "in_progress", "blocked")
 _NOTE_LINE = re.compile(r"^- 交接单：`([\w.-]+)`$", re.MULTILINE)
@@ -41,6 +47,7 @@ class Promotion:
     previous_snapshot_id: str | None
     source: Source
     expired: bool
+    stale_predecessor: bool = False  # the draft can no longer be approved
 
 
 @dataclass(frozen=True)
@@ -71,14 +78,20 @@ def promote_handoff(binding: Binding, handoff_id: str) -> Promotion:
         if existing:
             entry = _same_promotion(existing, stored)
             assert isinstance(entry.asset, HistoryAsset)
+            stale = False
+            if is_draft_history_path(entry.rel):
+                current = _active_snapshot(entries, note.project)
+                current_id = current.id if current else None
+                stale = entry.asset.previous_snapshot_id != current_id
             return Promotion(
                 draft_id,
                 entry.rel,
                 entry.asset.status,
                 False,
                 entry.asset.previous_snapshot_id,
-                source,
+                _recorded_source(binding, note, entry.asset),
                 expired,
+                stale,
             )
 
         previous = _active_snapshot(entries, note.project)
@@ -91,7 +104,8 @@ def promote_handoff(binding: Binding, handoff_id: str) -> Promotion:
                 path=path.relative_to(binding.home).as_posix(),
                 content_hash=note.session_content_hash,
             )
-        asset, body = _draft(stored, previous, session)
+        retired = _retired_decisions(entries, previous)
+        asset, body = _draft(stored, previous, retired, session)
         relative = f"vaults/{binding.vault}/histories/drafts/{draft_id}.md"
         binding.validate_asset_policy(binding.vault, asset)
         binding.validate_refs(binding.vault, asset)
@@ -157,13 +171,31 @@ def _same_promotion(existing: list[Entry], stored: StoredNote) -> Entry:
     return entry
 
 
-def _active_snapshot(entries: list[Entry], project: str) -> HistoryAsset | None:
-    actives = [
+def _recorded_source(
+    binding: Binding, note: HandoffNote, draft: HistoryAsset
+) -> Source:
+    """What the existing draft holds, not what could be verified today."""
+    if not note.session_ref:
+        return "none"
+    recorded = any(
+        s.source_scope == binding.vault and s.content_hash == note.session_content_hash
+        for s in draft.source_sessions
+    )
+    return "verified" if recorded else "unavailable"
+
+
+def _published(entries: list[Entry]) -> list[HistoryAsset]:
+    """History outside drafts/; a file there was never approved, whatever it says."""
+    return [
         e.asset
         for e in entries
-        if isinstance(e.asset, HistoryAsset)
-        and e.asset.project == project
-        and e.asset.status == "active"
+        if isinstance(e.asset, HistoryAsset) and not is_draft_history_path(e.rel)
+    ]
+
+
+def _active_snapshot(entries: list[Entry], project: str) -> HistoryAsset | None:
+    actives = [
+        a for a in _published(entries) if a.project == project and a.status == "active"
     ]
     if len(actives) > 1:
         raise WorkbenchError(
@@ -172,13 +204,35 @@ def _active_snapshot(entries: list[Entry], project: str) -> HistoryAsset | None:
     return actives[0] if actives else None
 
 
+def _retired_decisions(entries: list[Entry], previous: HistoryAsset | None) -> set[str]:
+    """Summaries superseded anywhere on the chain.
+
+    A promoted snapshot carries only active decisions, so the immediate
+    predecessor alone forgets what an earlier one retired.
+    """
+    by_id = {a.id: a for a in _published(entries)}
+    retired: set[str] = set()
+    seen: set[str] = set()
+    current = previous
+    while current and current.id not in seen:
+        seen.add(current.id)
+        retired.update(
+            d.summary.strip() for d in current.decisions if d.status == "superseded"
+        )
+        current = by_id.get(current.previous_snapshot_id)
+    return retired
+
+
 def _entry_id(prefix: str, handoff_id: str, field: str, index: int) -> str:
     key = json.dumps([handoff_id, field, index], separators=(",", ":"))
     return f"{prefix}-{hashlib.sha256(key.encode()).hexdigest()[:16]}"
 
 
 def _draft(
-    stored: StoredNote, previous: HistoryAsset | None, session: Session | None
+    stored: StoredNote,
+    previous: HistoryAsset | None,
+    retired: set[str],
+    session: Session | None,
 ) -> tuple[HistoryAsset, str]:
     """Carry the active snapshot forward and add the note's entries. No merging."""
     note = stored.note
@@ -186,11 +240,6 @@ def _draft(
     decisions = (
         [d for d in previous.decisions if d.status == "active"] if previous else []
     )
-    superseded = {
-        d.summary.strip()
-        for d in (previous.decisions if previous else [])
-        if d.status == "superseded"
-    }
     tasks = (
         [t for t in previous.open_tasks if t.status in UNFINISHED] if previous else []
     )
@@ -216,7 +265,7 @@ def _draft(
         summary, origin = text.strip(), f"proposed_decisions[{index}]"
         if summary in known:
             continue
-        if summary in superseded:
+        if summary in retired:
             ask(
                 f"决策冲突：“{summary}”在前序快照中已被取代，"
                 f"交接单 {note.id} 再次提出，待确认",

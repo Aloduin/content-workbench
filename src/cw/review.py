@@ -14,6 +14,7 @@ import json
 import os
 import re
 import secrets
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -565,8 +566,17 @@ def candidate_decisions(entries: list[Entry], draft: Entry) -> list[Decision]:
 
 
 def _printable(text: str) -> str:
-    """Keep untrusted text on one line and free of terminal control sequences."""
-    return "".join(c if c.isprintable() else repr(c)[1:-1] for c in text)
+    """Keep untrusted text on one line and free of terminal control sequences.
+
+    Space separators and the emoji joiner are ordinary text; control and bidi
+    characters stay escaped.
+    """
+    return "".join(
+        c
+        if c.isprintable() or c == "\u200d" or unicodedata.category(c) == "Zs"
+        else repr(c)[1:-1]
+        for c in text
+    )
 
 
 def render_draft(

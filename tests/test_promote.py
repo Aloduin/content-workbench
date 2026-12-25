@@ -533,6 +533,110 @@ def test_review_show_lists_candidates_separately(home, repo, predecessor):
     assert "候选甲" in section and "沿用决策" not in section
 
 
+# --- review findings on PR #18 -------------------------------------------------------
+
+
+def test_superseded_decision_stays_retired_across_generations(home, repo):
+    put_history(
+        home,
+        "h-old.md",
+        "h-old",
+        "active",
+        decisions=[decision("d2", "废弃决策", status="superseded")],
+    )
+    first = record(home, repo, proposed_decisions=["别的决策"])
+    review.approve(bind(home, "work"), promote(home, first).draft_id, Fake())
+    second = record(home, repo, previous=first, proposed_decisions=["废弃决策"])
+    asset, _ = read(home, promote(home, second))
+    assert [d.summary for d in asset.decisions] == ["别的决策"]
+    assert any("废弃决策" in q for q in asset.open_questions)
+
+
+def test_cyclic_predecessor_chain_terminates(home, repo):
+    put_history(home, "h-loop.md", "h-loop", "active", previous="h-back")
+    put_history(home, "h-back.md", "h-back", "archived", previous="h-loop")
+    assert promote(home, record(home, repo)).previous_snapshot_id == "h-loop"
+
+
+@pytest.mark.parametrize("real_active", [False, True])
+def test_active_file_in_drafts_is_never_the_predecessor(home, repo, real_active):
+    if real_active:
+        put_history(home, "h-real.md", "h-real", "active")
+    put_history(
+        home,
+        "drafts/stray.md",
+        "h-stray",
+        "active",
+        decisions=[decision("d9", "未经审批的决策")],
+    )
+    result = promote(home, record(home, repo))
+    assert result.previous_snapshot_id == ("h-real" if real_active else None)
+    assert read(home, result)[0].decisions == []
+
+
+def test_repeat_reports_a_predecessor_that_is_no_longer_active(home, repo):
+    first = record(home, repo, proposed_decisions=["甲"])
+    second = record(home, repo, previous=first, proposed_decisions=["乙"])
+    draft_a, draft_b = promote(home, first), promote(home, second)
+    assert not draft_b.stale_predecessor
+    assert not promote(home, second).stale_predecessor
+
+    review.approve(bind(home, "work"), draft_a.draft_id, Fake())
+    assert not promote(home, first).stale_predecessor  # published, not stale
+    again = promote(home, second)
+    assert again.stale_predecessor and not again.created
+
+    args = ["state", "promote", second, "--vault", "work", "--home", str(home)]
+    done = runner.invoke(app, args)
+    assert json.loads(done.stdout)["stale_predecessor"] is True
+    assert "delete" in done.stderr.lower() and draft_b.path in done.stderr
+
+    review.reject(bind(home, "work"), draft_b.draft_id, Fake())
+    assert promote(home, second).stale_predecessor
+    (home / draft_b.path).unlink()
+    fresh = promote(home, second)
+    assert fresh.created and not fresh.stale_predecessor
+    assert fresh.previous_snapshot_id == draft_a.draft_id
+
+
+def test_repeat_reports_the_source_the_draft_recorded(home, linked):
+    note, _, snapshot = linked
+    content = snapshot.read_bytes()
+    snapshot.unlink()
+    assert promote(home, note).source == "unavailable"
+    snapshot.write_bytes(content)  # synced after the first promotion
+    again = promote(home, note)
+    assert again.source == "unavailable" and not again.created
+
+
+def test_repeat_keeps_the_verified_source_of_the_draft(home, linked):
+    note, _, snapshot = linked
+    assert promote(home, note).source == "verified"
+    snapshot.unlink()
+    assert promote(home, note).source == "verified"
+
+
+def test_line_ending_conversion_is_not_a_content_change(home, repo):
+    note = record(home, repo, next_steps=["甲"])
+    first = promote(home, note)
+    for path in (note_path(home, note), home / first.path):
+        path.write_bytes(path.read_bytes().replace(b"\r\n", b"\n"))
+        path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
+    again = promote(home, note)
+    assert not again.created and again.path == first.path
+
+
+def test_prompts_keep_ordinary_spaces_and_escape_controls(home, repo):
+    summary = "全角\u3000空格\u00a0与\U0001f468\u200d\U0001f4bb，\u202e反向\x07"
+    result = promote(home, record(home, repo, proposed_decisions=[summary]))
+    confirmer = Fake()
+    review.approve(bind(home, "work"), result.draft_id, confirmer)
+    prompt = confirmer.prompts[1][0]
+    assert "全角\u3000空格\u00a0与\U0001f468\u200d\U0001f4bb" in prompt
+    assert "\u202e" not in prompt and "\\u202e" in prompt
+    assert "\x07" not in prompt and "\\x07" in prompt
+
+
 # --- CLI -----------------------------------------------------------------------------
 
 

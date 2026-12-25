@@ -280,6 +280,13 @@ def state_promote(
         fail(exc)
     if result.expired:
         typer.echo("Note: this handoff has expired; check it is still true.", err=True)
+    if result.stale_predecessor:
+        typer.echo(
+            "Note: this draft follows a snapshot that is no longer active, so it "
+            f"cannot be approved. To regenerate it, delete {result.path} (keep a copy "
+            "of any manual edits) and promote again.",
+            err=True,
+        )
     typer.echo(json.dumps(asdict(result), ensure_ascii=False))
 
 

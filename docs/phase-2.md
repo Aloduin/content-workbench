@@ -102,13 +102,14 @@ uv run cw state promote ho-20261221T093000Z-7f3a1b2c --vault work
 uv run cw review show hist-ho-20261221T093000Z-7f3a1b2c --vault work
 ```
 
-交接单 ID 取自 `get_work_state` 返回的 `id`。命令只在绑定 Vault 的 `state/` 中查找，不调用模型，不经 MCP 暴露，输出 JSON：`draft_id`、`path`、`status`、`created`、`previous_snapshot_id`、`source`（`none`、`verified`、`unavailable`）和 `expired`。
+交接单 ID 取自 `get_work_state` 返回的 `id`。命令只在绑定 Vault 的 `state/` 中查找，不调用模型，不经 MCP 暴露，输出 JSON：`draft_id`、`path`、`status`、`created`、`previous_snapshot_id`、`source`（`none`、`verified`、`unavailable`）、`expired` 和 `stale_predecessor`。
 
-- **前序**：以该项目唯一的 `active` 快照为前序，带上其中 `active` 的决策、未完成任务、待确认问题和来源，保留原 ID。没有 `active` 时建立首份草稿。存在多个 `active`、未完成审批或无法解析的资产时拒绝。
+- **前序**：以该项目唯一的 `active` 快照为前序，带上其中 `active` 的决策、未完成任务、待确认问题和来源，保留原 ID。没有 `active` 时建立首份草稿。`histories/drafts/` 中的文件即使写着 `active` 也不作前序。存在多个 `active`、未完成审批或无法解析的资产时拒绝。
 - **转换**：`proposed_decisions` 成为候选决策，`in_progress` 和 `next_steps` 成为任务，`open_questions` 追加。`done` 和 `pitfalls` 不转换，也不关闭任务。
-- **去重与冲突**：同类条目按去除首尾空白后的完整文本去重。任务状态不同时保留原状态，重新提出已被取代的决策时不写入决策，两种情况都记入 `open_questions`。不做语义比较，相近或矛盾的决策须审批者自行核对。
+- **去重与冲突**：同类条目按去除首尾空白后的完整文本去重。任务状态不同时保留原状态，重新提出前序链上任一快照中已被取代的决策时不写入决策，两种情况都记入 `open_questions`。不做语义比较，相近或矛盾的决策须审批者自行核对。
 - **会话来源**：关联快照核验通过时写入 `source_sessions`；快照未同步时标 `unavailable`，不写来源；哈希或归属不符时拒绝。
-- **重复提升**：草稿 ID 固定为 `hist-<交接单 ID>`。同一交接单再次提升只返回已有结果及状态，不覆盖人工修改，不重新激活已拒绝的草稿。交接单内容在提升后发生变化时停止。
+- **重复提升**：草稿 ID 固定为 `hist-<交接单 ID>`。同一交接单再次提升只返回已有结果及状态，不覆盖人工修改，不重新激活已拒绝的草稿。交接单内容在提升后发生变化时停止，仅换行符转换不算变化。`source` 按已有草稿实际记录的来源给出。
+- **前序过时**：草稿尚在 `drafts/` 且其前序已不是当前 `active` 时（例如先批准了另一份提升草稿），该草稿无法批准，重复提升返回 `stale_predecessor: true`。需要重新生成时，删除该草稿文件（手工修改先另存）后再次提升。仅 `review reject` 不会解除。
 - **过期**：超过有效期的交接单仍可提升，输出标记 `expired` 并在终端提示。有效期只限制上下文注入。
 
 **审批**：`review show` 单列候选决策。`approve` 在输入草稿 ID 后，对每条候选决策单独询问，全部输入 `yes` 才发布。任一条不认可时放弃审批，编辑草稿删去该条后重试。候选决策指相对前序新增或改过文字的 `active` 决策。任务和待确认问题在全文与差异中核对。新草稿写入后可运行 `cw index`。
