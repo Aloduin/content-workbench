@@ -6,6 +6,10 @@
 
 ### 新增功能
 
+- **M1.6（部分）· 交接单提升为 History 草稿**（V1.3 §04）
+  - 新增 CLI `cw state promote <handoff-id> --vault <v>`。不调用模型、不经 MCP 暴露，只新建草稿。以项目唯一 `active` 快照为前序，按字段转换交接单，重复提升返回已有结果。过期交接单可提升并标记。
+  - `cw review show` 单列提升草稿的候选决策。`cw review approve` 对这类草稿逐条要求输入 `yes`。其他草稿的审批步骤不变。
+  - `handoff from-session` 尚未实现。索引、交接单和资产格式不变。
 - **M1.5 手动会话导入**。新增 CLI `cw import-session`，支持 Claude Code、Codex 的 JSONL 和手动 Markdown/TXT。手动导入一律要求终端确认。按 Vault、工具、项目、任务、来源身份及脱敏正文去重，支持待索引重试。编译、MCP 交接读取与 doctor 核验关联快照。索引结构仍为 2，未增加 MCP 导入工具或 Hook。源码包排除本机项目和客户端配置。
 
 - **M1.7（部分）· MCP 交接工具与客户端配置**（V1.3 §06）

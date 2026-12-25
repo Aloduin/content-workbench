@@ -1,6 +1,7 @@
 import json
 import sqlite3
 import sys
+from dataclasses import asdict
 from pathlib import Path
 from typing import Annotated
 
@@ -23,6 +24,7 @@ from . import doctor as diagnostics
 from .config import bind, initialize, workspace
 from .exceptions import WorkbenchError
 from .llm import RemoteDisclosure
+from .promote import promote_handoff
 from .session_logs import Tool
 from .sessions import import_session
 
@@ -257,6 +259,28 @@ def review_reject(
     except (WorkbenchError, OSError, sqlite3.Error) as exc:
         fail(exc)
     typer.echo(f"Rejected {asset_id} ({outcome.operation_id})")
+
+
+state_app = typer.Typer(
+    no_args_is_help=True, help="Unreviewed work state (handoff notes)."
+)
+app.add_typer(state_app, name="state")
+
+
+@state_app.command("promote")
+def state_promote(
+    handoff_id: Annotated[str, typer.Argument(metavar="HANDOFF_ID")],
+    home: Home = None,
+    vault: Vault = None,
+) -> None:
+    """Create a History draft from one handoff note. Publishing needs cw review."""
+    try:
+        result = promote_handoff(bind(workspace(home), vault), handoff_id)
+    except (WorkbenchError, OSError, sqlite3.Error) as exc:
+        fail(exc)
+    if result.expired:
+        typer.echo("Note: this handoff has expired; check it is still true.", err=True)
+    typer.echo(json.dumps(asdict(result), ensure_ascii=False))
 
 
 @app.command()

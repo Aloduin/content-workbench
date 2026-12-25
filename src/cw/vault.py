@@ -13,6 +13,15 @@ def is_draft_history_path(relative: str) -> bool:
     return len(parts) == 5 and parts[2] == "histories" and parts[3] == "drafts"
 
 
+# A History promoted from a handoff note is named after it (V1.3 §04).
+PROMOTED_PREFIX = "hist-"
+_PROMOTED_RE = re.compile(PROMOTED_PREFIX + r"ho-\d{8}T\d{6}Z-[0-9a-f]{4,16}")
+
+
+def is_promoted_history(asset_id: str) -> bool:
+    return bool(_PROMOTED_RE.fullmatch(asset_id))
+
+
 def checked_path(home: Path, relative: str) -> Path:
     """Reject traversal before normalization, including Windows drive and ADS forms."""
     parts = relative.split("/")
