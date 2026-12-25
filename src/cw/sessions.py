@@ -144,12 +144,21 @@ def candidates(b, tool):
                 yield b.source(b.vault, path.relative_to(b.home).as_posix())
 
 
+def _parts(raw: bytes) -> list[str]:
+    return re.split(r"(?m)^---\n", raw.decode(), maxsplit=2)
+
+
+def snapshot_body(raw: bytes) -> str:
+    """The redacted transcript of a snapshot that already passed validate()."""
+    return _parts(raw)[2]
+
+
 def validate(b, path):
     raw = read_checked(
         b.source(b.vault, path.relative_to(b.home).as_posix()), MAX_BYTES * 8
     )
     try:
-        start, header, body = re.split(r"(?m)^---\n", raw.decode(), maxsplit=2)
+        start, header, body = _parts(raw)
         data = parse_yaml(header)
         if start or not isinstance(data, dict):
             raise ValueError
@@ -189,28 +198,31 @@ def available(b, note):
     return not note.session_ref or find_snapshot(b, note) is not None
 
 
-def find_snapshot(b, note):
-    """The verified snapshot ``note.session_ref`` names, as (path, meta, raw)."""
-    if note.session_ref.startswith(
+def locate_snapshot(b, doc_id):
+    """The imported snapshot with this document ID, as (path, meta, raw), or None."""
+    if doc_id.startswith(
         ("doc-work-", "doc-personal-", "doc-shared-")
-    ) and not note.session_ref.startswith(f"doc-{b.vault}-"):
+    ) and not doc_id.startswith(f"doc-{b.vault}-"):
         raise VaultAccessError("Session Scope denied")
     for tool in ("manual", "claude-code", "codex"):
         for path in candidates(b, tool):
-            if (
-                document_id(b.vault, path.relative_to(b.home).as_posix())
-                != note.session_ref
-            ):
-                continue
-            meta, raw = validate(b, path)
-            if (
-                meta.project != note.project
-                or meta.task_key != note.task_key
-                or digest(raw) != note.session_content_hash
-            ):
-                raise SessionMismatch("Session reference mismatch")
-            return path, meta, raw
+            if document_id(b.vault, path.relative_to(b.home).as_posix()) == doc_id:
+                return path, *validate(b, path)
     return None
+
+
+def find_snapshot(b, note):
+    """The verified snapshot ``note.session_ref`` names, as (path, meta, raw)."""
+    found = locate_snapshot(b, note.session_ref)
+    if found:
+        _, meta, raw = found
+        if (
+            meta.project != note.project
+            or meta.task_key != note.task_key
+            or digest(raw) != note.session_content_hash
+        ):
+            raise SessionMismatch("Session reference mismatch")
+    return found
 
 
 def rename_exclusive(temp: Path, target: Path) -> None:

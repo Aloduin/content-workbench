@@ -34,6 +34,10 @@ class HandoffError(WorkbenchError):
     """A handoff note that cannot be written or read."""
 
 
+class HandoffLimitError(HandoffError):
+    """A note that is too big: too many tokens or too many items in a list."""
+
+
 class HandoffConflictError(HandoffError):
     """The predecessor no longer matches the latest note of the task."""
 
