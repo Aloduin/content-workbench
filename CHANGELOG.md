@@ -6,11 +6,17 @@
 
 ### 新增功能
 
-- **M1.6（部分）· 交接单提升为 History 草稿**（V1.3 §04）
+- **M1.6 · 从会话快照生成交接单**（V1.3 §05）
+  - 新增 CLI `cw handoff from-session <doc_id> --vault <v>`，不经 MCP 暴露。调用配置的 Provider，远程沿用策略与确认。来源引用由 cw 填写，前序未解决项由 cw 继承。
+  - 超长会话保留首条用户消息和最新消息，输出报告省略与截短条数。
+  - 远程模型确认提问由 stdout 改到 stderr，使结果可直接解析。`distill`、`compose` 等沿用同一确认的既有命令一并受影响。
+  - 新增模板 `handoff_from_session_v1`，已有工作区运行一次 `cw init` 安装。
+  - 新增设置 `work_state.from_session_max_input_tokens`（默认 16000）。新建工作区的 `settings.yaml` 会写入该键，旧版 `cw` 读取时报配置无效，须一并升级。
+- **M1.6 · 交接单提升为 History 草稿**（V1.3 §04）
   - 新增 CLI `cw state promote <handoff-id> --vault <v>`。不调用模型、不经 MCP 暴露，只新建草稿。以项目唯一 `active` 快照为前序，按字段转换交接单，重复提升返回已有结果。过期交接单可提升并标记。草稿前序已不是 `active` 时，重复提升返回 `stale_predecessor`。
   - 交接单内容哈希改按 LF 换行计算，CRLF 检出不再视为内容变化（影响 `get_work_state` 和上下文包记录的哈希，LF 文件不变）。
   - `cw review show` 单列提升草稿的候选决策。`cw review approve` 对这类草稿逐条要求输入 `yes`。其他草稿的审批步骤不变。
-  - `handoff from-session` 尚未实现。索引、交接单和资产格式不变。
+  - 索引、交接单和资产格式不变。
 - **M1.5 手动会话导入**。新增 CLI `cw import-session`，支持 Claude Code、Codex 的 JSONL 和手动 Markdown/TXT。手动导入一律要求终端确认。按 Vault、工具、项目、任务、来源身份及脱敏正文去重，支持待索引重试。编译、MCP 交接读取与 doctor 核验关联快照。索引结构仍为 2，未增加 MCP 导入工具或 Hook。源码包排除本机项目和客户端配置。
 
 - **M1.7（部分）· MCP 交接工具与客户端配置**（V1.3 §06）

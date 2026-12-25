@@ -23,6 +23,7 @@ from . import (
 from . import doctor as diagnostics
 from .config import bind, initialize, workspace
 from .exceptions import WorkbenchError
+from .from_session import handoff_from_session
 from .llm import RemoteDisclosure
 from .promote import promote_handoff
 from .session_logs import Tool
@@ -59,8 +60,9 @@ def confirm_remote(disclosure: RemoteDisclosure) -> bool:
     typer.echo(f"  Endpoint Host: {disclosure.endpoint_host}", err=True)
     typer.echo(f"  Source Scopes: {', '.join(disclosure.source_scopes)}", err=True)
     typer.echo(f"  Documents:     {', '.join(disclosure.source_paths)}", err=True)
+    # On stderr with the disclosure: stdout carries only the command's result.
     return typer.confirm(
-        "Send these materials to the remote LLM provider?", default=False
+        "Send these materials to the remote LLM provider?", default=False, err=True
     )
 
 
@@ -259,6 +261,53 @@ def review_reject(
     except (WorkbenchError, OSError, sqlite3.Error) as exc:
         fail(exc)
     typer.echo(f"Rejected {asset_id} ({outcome.operation_id})")
+
+
+handoff_app = typer.Typer(
+    no_args_is_help=True, help="Handoff notes generated from imported sessions."
+)
+app.add_typer(handoff_app, name="handoff")
+
+
+@handoff_app.command("from-session")
+def handoff_from_session_command(
+    doc_id: Annotated[str, typer.Argument(metavar="DOC_ID")],
+    vault: Annotated[str, typer.Option("--vault", help="personal or work")],
+    project_dir: ProjectDir = None,
+    task: str | None = None,
+    provider: str | None = None,
+    model: str | None = None,
+    home: Home = None,
+) -> None:
+    """Summarize an imported session into a new unreviewed handoff note."""
+    try:
+        result = handoff_from_session(
+            bind(workspace(home), vault),
+            doc_id,
+            project_dir=project_dir or Path.cwd(),
+            task=task,
+            provider=provider,
+            model_id=model,
+            confirm=confirm_remote,
+        )
+    except (WorkbenchError, OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+        fail(exc)
+    if result.truncated:
+        unit = "paragraph" if result.tool == "manual" else "message"
+        lost = [
+            f"{count} {unit}(s) {what}"
+            for count, what in (
+                (result.omitted_messages, "left out"),
+                (result.shortened_messages, "shortened"),
+            )
+            if count
+        ]
+        typer.echo(
+            f"Note: the session was too long to send whole ({', '.join(lost)}); "
+            "check the note against what you remember.",
+            err=True,
+        )
+    typer.echo(json.dumps(asdict(result), ensure_ascii=False))
 
 
 state_app = typer.Typer(

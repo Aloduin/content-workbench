@@ -75,7 +75,7 @@ flowchart TD
 | `indexer.py` | 校验 Frontmatter，写元数据和 FTS5，执行检索 | 中文用 jieba 预分词，原文不改。启动检查 FTS5 |
 | `manifest.py` | 将文档解析为目录、摘要、定位区间，按选择器读取片段 | 读取前复核路径与当前内容哈希 |
 | `cache.py` | 存取 Manifest 和 L3 摘要，校验指纹，执行 Promote | 缓存命中仍需授权，Promote 仅新建草稿 |
-| `distiller.py`、`llm.py` | 处理课程、对话、项目文档，统一执行模型调用策略 | 只允许蒸馏与 L3 调用模型处理原资料，禁止静默外发 |
+| `distiller.py`、`llm.py` | 处理课程、对话、项目文档，统一执行模型调用策略 | 只允许蒸馏、L3 与 from-session 调用模型处理原资料，禁止静默外发 |
 | `compiler.py` | 解析 Recipe，选择资产，调度 L2 或 L3，汇总 Debugger | CLI 和 MCP 共用同一个编译过程 |
 | `tokenizer.py`、`renderer.py` | 估算 Token、转义动态文本、按协议渲染正文 | 默认 cl100k_base，最终整包复核 |
 | `review.py`、`operations.py`、`yamledit.py` | 草稿审批、互斥锁与恢复记录、保留原文的 YAML 标量替换 | 仅 CLI 提供，要求真实终端，MCP 不导入。确认先于写入，写前复核全部输入 |
@@ -83,6 +83,7 @@ flowchart TD
 | `clients.py` | 记录已核实的客户端握手名称，打印配置片段 | 只输出文本，不写文件，不授予权限 |
 | `handoff.py`、`redaction.py` | 交接单写入、读取复核与冲突检测，写前脱敏 | 交接单按不可信数据处理，不进索引和 L1。任务锁文件位于 `operations/<vault>/` 之外 |
 | `promote.py` | 把一份交接单确定性地转成 History 草稿 | 仅 CLI。持有 Vault 锁，只独占新建草稿，发布仍走 review |
+| `from_session.py` | 把一份导入快照交给模型，与前序合并后写入交接单 | 仅 CLI。拒绝条件在调用前检查，引用由 cw 填写，前序未解决项由 cw 继承 |
 | `session_logs.py`、`sessions.py` | 解析 Claude Code 和 Codex 日志、逐条脱敏、核验项目与快照引用，导入后刷新 L2 | 仅 CLI 导入。持有 Vault 锁时在目标目录写临时文件，独占重命名发布。索引失败可按完整去重键重试 |
 | `formats.py`、`doctor.py` | 声明各类文件支持的 `format_version` 区间，执行只读体检 | 高于上限 fail-closed 并提示升级。体检用只读连接，不联网、不建文件、不修复 |
 

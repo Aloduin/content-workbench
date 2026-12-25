@@ -88,3 +88,20 @@ uv run cw import-session notes.md --vault work --tool manual --task feat/demo
 结构化日志逐条脱敏。Codex 自动注入的 AGENTS.md 指令、环境上下文和 configuration_update 事件不计入对话。日志目录须与声明根目录一致，或可核实为同一仓库、同一项目的子目录。日志自报的目录不能替代确认。项目或任务名命中敏感规则时拒绝导入。
 
 发布使用 Windows 独占重命名、Linux renameat2 或 macOS renamex_np。系统不支持独占重命名时拒绝发布。进程突然退出可能在目标目录留下 `.session-*.tmp`，其中可能含脱敏后的会话内容。该文件不进入索引，也不阻塞审批。
+
+## 从会话快照生成交接单
+
+```sh
+uv run cw init   # 已有工作区运行一次，补装 handoff_from_session_v1 模板，不覆盖既有文件
+uv run cw handoff from-session <doc_id> --vault work --task feat/demo
+```
+
+`doc_id` 取自 `import-session` 的返回值。快照必须属于绑定 Vault，且项目与任务和当前解析结果一致，原文完整性有误时拒绝。以上检查和前序交接单的格式版本检查都在调用模型前完成。
+
+- **模型与外发**：默认使用 `llm.default_provider`，可用 `--provider`、`--model` 指定。远程 Provider 须 Vault 策略允许并经终端确认，确认清单含快照和一并发送的前序交接单。调用失败不回退到其他 Provider。发送前按当前规则再次脱敏。
+- **长会话**：整份输入超过 `work_state.from_session_max_input_tokens`（默认 16000，估算值）时按消息取舍。首条用户消息至少保有四分之一额度，并取得最新消息用剩的部分，其余消息从新到旧装入。过长的单条保留消息头与首尾两端；后面还有更早的消息时，单条最多占一半额度，有余量再放宽。`manual` 快照按空行分段。输出给出 `truncated`、`omitted_messages` 与 `shortened_messages`，终端另有提示。被省略或截短的内容可能不会体现在交接单中，请自行核对。请按模型的实际上下文调整上限。
+- **继承**：前序的 `in_progress`、`proposed_decisions`、`pitfalls`、`next_steps`、`open_questions` 由 cw 带入新记录，模型只能按编号声明哪些已解决。出现在新 `done` 中的进行项和下一步、出现在新 `in_progress` 中的下一步视为已推进。`goal` 与 `done` 由模型重写。
+- **写入**：结果是一份新的未审核交接单，`tool` 取快照来源，`session_ref` 与内容哈希由 cw 填写。生成期间若有新记录写入，返回 `handoff_conflict`，重试即可。
+- **超限**：`done` 与 `files` 不继承，模型给出超过 20 项时保留前 20 项并写入 `warnings`。其余列表超过 20 项，或合并后超过单份 Token 上限时拒绝写入，不删减已继承内容。可重试、调高 `max_tokens_per_note` 与 `max_tokens_total`，或改由 Agent 通过 `record_handoff` 写一份精简记录。
+
+命令只在 CLI 提供，没有 MCP 入口。返回 JSON 含 `id`、`task_key`、`expires_at`、`session_ref`、`previous_handoff_id`、`carried_over`、`tool`、`omitted_messages`、`shortened_messages`、`truncated`、`redactions` 和 `warnings`（截短的列表、被忽略的损坏交接单）。远程确认提问写在 stderr，stdout 只含结果。

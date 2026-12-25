@@ -236,6 +236,11 @@ Hook 授权默认关闭。用户在仓库外的本机配置中绑定工具、Vau
 
 **可选生成**　`cw handoff from-session <doc_id> --vault <v> [--project-dir <dir>] [--task <name>]` 先按 §03 解析项目与任务，核验原文、权限、导入身份和当前任务归属。任一项缺失或不符均在调用模型前拒绝。使用模板 `handoff_from_session_v1`，默认本地 Provider，远程须策略允许并经确认，确认范围包含快照和一并发送的前序交接内容。本地失败不回退云端。结果按 §04 写入，由 cw 填入 `session_ref` 和整份快照的 `session_content_hash`，模型不能指定引用。
 
+**增补（2026-12-24 经用户确认）**
+
+- 发送给模型的整份输入（模板、前序交接和快照正文）受 `work_state.from_session_max_input_tokens` 限制（默认 16000，估算值）。超出时保留首条用户消息和能放下的最新消息，单条放不下时截取其一部分，并报告省略条数。按消息而非整轮取舍，因为一轮可能包含大量工具调用。`manual` 快照没有轮次，按空行分段处理。截取只影响发送内容，`session_ref` 与 `session_content_hash` 仍指向整份快照。
+- `doc_id` 不是本 Vault 的导入快照时，在调用模型前拒绝。
+
 **条款修订**
 
 - V1.1 1.2 与 1.3 第 10 条改为：索引、缓存、编译、蒸馏不得创建、覆盖、移动或删除 `sources/` 下的文件。唯一例外是 `cw import-session` 可在 `sources/<绑定 Vault>/conversations/` 下独占新建文件，不得修改、移动或删除任何已有文件，不得写入 shared Scope 或其他 Vault。
@@ -317,7 +322,7 @@ Hook 授权默认关闭。用户在仓库外的本机配置中绑定工具、Vau
 | M1.3（已实现） | 项目声明和逻辑任务。覆盖分支切换和降级矩阵。compose 的逻辑任务参数因 `--task` 已是任务描述而实现为 `--task-name` |
 | M1.4（已实现） | 完整交接快照、共用脱敏器、并发检测、编译预算与渲染。写入入口随 MCP 工具提供 |
 | M1.5（已实现） | 手动会话适配、来源授权、去重、索引失败重试，见 [Phase 1](phase-1.md#手动导入会话快照) |
-| M1.6（state promote 已实现） | state promote 与 handoff from-session。验证幂等、候选审核与来源绑定。from-session 尚未实现 |
+| M1.6（已实现） | state promote 与 handoff from-session。验证幂等、候选审核与来源绑定 |
 | M1.7（工具与配置已实现） | MCP 工具、客户端配置与经核实的 Hook。跨进程交接通过。Hook 尚未实现 |
 | M1.8 | 两级恢复、隔离回归、真实跨工具验收与文档核对 |
 

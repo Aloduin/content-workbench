@@ -38,6 +38,8 @@ class WorkState(BaseModel):
     max_notes: int = Field(default=1, strict=True, ge=1, le=3)
     max_tokens_per_note: int = Field(default=1000, strict=True, gt=0)
     max_tokens_total: int = Field(default=1000, strict=True, gt=0)
+    # Estimated size of everything from-session sends to the model (V1.3 §05).
+    from_session_max_input_tokens: int = Field(default=16000, strict=True, gt=0)
 
 
 class Redaction(BaseModel):

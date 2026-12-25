@@ -34,6 +34,7 @@ from .config import WorkState, load_settings
 from .exceptions import (
     HandoffConflictError,
     HandoffError,
+    HandoffLimitError,
     OperationBusyError,
     ProjectError,
     UnsupportedFormatError,
@@ -89,15 +90,18 @@ class HandoffContent(BaseModel):
     @field_validator("files")
     @classmethod
     def _relative_files(cls, values: list[str]) -> list[str]:
-        for value in values:
-            if (
-                "\\" in value
-                or PureWindowsPath(value).drive
-                or value.startswith("~")
-                or any(part in ("", ".", "..") for part in value.split("/"))
-            ):
-                raise ValueError("files must be repository-relative paths using '/'")
+        if not all(map(is_repository_path, values)):
+            raise ValueError("files must be repository-relative paths using '/'")
         return values
+
+
+def is_repository_path(value: str) -> bool:
+    return not (
+        "\\" in value
+        or PureWindowsPath(value).drive
+        or value.startswith("~")
+        or any(part in ("", ".", "..") for part in value.split("/"))
+    )
 
 
 class HandoffNote(HandoffContent):
@@ -381,21 +385,29 @@ def record_handoff(
     task: str | None = None,
     previous_handoff_id: str | None = None,
     tool: Tool = "manual",
+    session: tuple[str, str] | None = None,
+    expected_task_key: str | None = None,
 ) -> Recorded:
-    """Redact, check the predecessor under a task lock, and publish a new note."""
+    """Redact, check the predecessor under a task lock, and publish a new note.
+
+    ``session`` is the (doc_id, content_hash) of a snapshot cw has verified. Only
+    from-session passes it; clients and models never choose a reference.
+    ``expected_task_key`` refuses the write if the task no longer resolves to what
+    the caller checked earlier.
+    """
     settings = load_settings(binding.home)
     config = settings.work_state
     ref = resolve_handoff_task(binding, project_dir, task)
+    if expected_task_key not in (None, ref.task_key):
+        raise HandoffError(
+            "The project declaration changed while the note was being prepared; "
+            "nothing was written"
+        )
     content = _validate(content)
     branch = git_branch(ref.directory)
 
     redactor = Redactor(settings.redaction.extra_patterns)
-    # Rewriting an identity field would file the note under a different key.
-    for value in (ref.project, ref.task, ref.task_key, branch or ""):
-        if redactor.redact(value) != value:
-            raise HandoffError(
-                "Project, task or branch name looks sensitive; rename it first"
-            )
+    check_identity(redactor, ref, branch)
     data = content.model_dump()
     data["goal"] = redactor.redact(data["goal"])
     for name in LIST_FIELDS:
@@ -437,6 +449,8 @@ def record_handoff(
             expires_at=created + timedelta(days=config.ttl_days),
             tool=tool,
             previous_handoff_id=previous_handoff_id,
+            session_ref=session[0] if session else None,
+            session_content_hash=session[1] if session else None,
         )
         try:
             note = HandoffNote.model_validate(fields)
@@ -445,6 +459,15 @@ def record_handoff(
         _check_size(note, config)
         _publish(binding, relative, note)
     return Recorded(note.id, ref.task_key, note.expires_at, dict(redactor.hits))
+
+
+def check_identity(redactor: Redactor, ref: TaskRef, branch: str | None) -> None:
+    """Rewriting an identity field would file the note under a different key."""
+    for value in (ref.project, ref.task, ref.task_key, branch or ""):
+        if redactor.redact(value) != value:
+            raise HandoffError(
+                "Project, task or branch name looks sensitive; rename it first"
+            )
 
 
 def _check_size(note: HandoffNote, config: WorkState) -> None:
@@ -459,7 +482,7 @@ def _check_size(note: HandoffNote, config: WorkState) -> None:
         ),
     ):
         if tokens > limit:
-            raise HandoffError(
+            raise HandoffLimitError(
                 f"Handoff note is about {tokens} tokens; {name} is {limit}. "
                 "Shorten it and retry."
             )
@@ -471,7 +494,10 @@ def _validate(content: HandoffContent | dict[str, object]) -> HandoffContent:
     try:
         return HandoffContent.model_validate(content)
     except ValidationError as exc:
-        raise HandoffError(f"Invalid handoff: {_problems(exc)}") from exc
+        errors = exc.errors(include_input=False, include_url=False)
+        too_long = any(e["type"] == "too_long" for e in errors)
+        kind = HandoffLimitError if too_long else HandoffError
+        raise kind(f"Invalid handoff: {_problems(exc)}") from exc
 
 
 def _problems(exc: ValidationError) -> str:
