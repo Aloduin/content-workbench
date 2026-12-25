@@ -1,6 +1,6 @@
 # Phase 2 蒸馏、审核与 Skill Testing
 
-> [V1.3](spec-v1.3-proposal.md) 已采纳。§02 的 `cw review` 已在 M1.2 实现，见第 4 节。§04 的 state promote 待 M1.6 实现，它只生成 History 草稿，候选决定仍须人工核对。
+> [V1.3](spec-v1.3-proposal.md) 已采纳。§02 的 `cw review` 已在 M1.2 实现，见第 4 节。§04 的 `cw state promote` 已实现，见第 4 节末尾。
 
 Phase 2 在 Phase 1 资产管理基线上新增了 LLM Provider 隐私路由、三类资产蒸馏（`cw distill`）和三层 Skill Testing（`cw skill-test`）。所有 AI 生成内容默认落盘为草稿，禁止自动发布为 `verified` 或 `active`。
 
@@ -94,6 +94,25 @@ uv run cw skill-test skill-system-design --vault work --judge --json
 4. 仅在手工修复完成后运行 `cw index --vault <v> --rebuild --recover`，在交互终端输入当前 Vault 名确认。需有未完成记录，不能与 `--list-docs` 同用。命令只重建索引，不修改或清除恢复记录。
 5. 用 `cw review list`、`cw doctor` 和 Git 差异核验结果：同项目只有一个 `active` History，Recipe 引用正确。
 6. 把已核验的记录文件移出 `operations/<vault>/`，再次运行 `cw doctor`，应以退出码 0 通过。
+
+### 从交接单提升为 History 草稿
+
+```powershell
+uv run cw state promote ho-20261221T093000Z-7f3a1b2c --vault work
+uv run cw review show hist-ho-20261221T093000Z-7f3a1b2c --vault work
+```
+
+交接单 ID 取自 `get_work_state` 返回的 `id`。命令只在绑定 Vault 的 `state/` 中查找，不调用模型，不经 MCP 暴露，输出 JSON：`draft_id`、`path`、`status`、`created`、`previous_snapshot_id`、`source`（`none`、`verified`、`unavailable`）、`expired` 和 `stale_predecessor`。
+
+- **前序**：以该项目唯一的 `active` 快照为前序，带上其中 `active` 的决策、未完成任务、待确认问题和来源，保留原 ID。没有 `active` 时建立首份草稿。`histories/drafts/` 中的文件即使写着 `active` 也不作前序。存在多个 `active`、未完成审批或无法解析的资产时拒绝。
+- **转换**：`proposed_decisions` 成为候选决策，`in_progress` 和 `next_steps` 成为任务，`open_questions` 追加。`done` 和 `pitfalls` 不转换，也不关闭任务。
+- **去重与冲突**：同类条目按去除首尾空白后的完整文本去重。任务状态不同时保留原状态，重新提出前序链上任一快照中已被取代的决策时不写入决策，两种情况都记入 `open_questions`。不做语义比较，相近或矛盾的决策须审批者自行核对。
+- **会话来源**：关联快照核验通过时写入 `source_sessions`；快照未同步时标 `unavailable`，不写来源；哈希或归属不符时拒绝。
+- **重复提升**：草稿 ID 固定为 `hist-<交接单 ID>`。同一交接单再次提升只返回已有结果及状态，不覆盖人工修改，不重新激活已拒绝的草稿。交接单内容在提升后发生变化时停止，仅换行符转换不算变化。`source` 按已有草稿实际记录的来源给出。
+- **前序过时**：草稿尚在 `drafts/` 且其前序已不是当前 `active` 时（例如先批准了另一份提升草稿），该草稿无法批准，重复提升返回 `stale_predecessor: true`。需要重新生成时，删除该草稿文件（手工修改先另存）后再次提升。仅 `review reject` 不会解除。
+- **过期**：超过有效期的交接单仍可提升，输出标记 `expired` 并在终端提示。有效期只限制上下文注入。
+
+**审批**：`review show` 单列候选决策。`approve` 在输入草稿 ID 后，对每条候选决策单独询问，全部输入 `yes` 才发布。任一条不认可时放弃审批，编辑草稿删去该条后重试。候选决策指相对前序新增或改过文字的 `active` 决策。任务和待确认问题在全文与差异中核对。新草稿写入后可运行 `cw index`。
 
 ## 5. 手工审核（不使用 review 时）
 

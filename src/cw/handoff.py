@@ -257,7 +257,9 @@ def read_folder(
             continue
         redactor = Redactor(extra_patterns)
         note = _redacted(note, redactor)
-        stored = StoredNote(note, sha(raw), redacted=bool(redactor.hits))
+        # A CRLF checkout of a synced note is the same note.
+        digest = sha(raw.replace(b"\r\n", b"\n"))
+        stored = StoredNote(note, digest, redacted=bool(redactor.hits))
         (found.valid if note.expires_at > now else found.expired).append(stored)
     found.valid.sort(key=lambda s: s.order, reverse=True)
     found.expired.sort(key=lambda s: s.order, reverse=True)

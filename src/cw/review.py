@@ -14,6 +14,7 @@ import json
 import os
 import re
 import secrets
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -30,6 +31,7 @@ from .indexer import _index, asset_files, digest, parse
 from .models import (
     HEADINGS,
     BackgroundAsset,
+    Decision,
     HistoryAsset,
     RecipeAsset,
     Reusable,
@@ -43,7 +45,7 @@ from .skill_eval import (
     default_suite_path,
     load_eval_suite,
 )
-from .vault import Binding, checked_path, is_draft_history_path
+from .vault import Binding, checked_path, is_draft_history_path, is_promoted_history
 from .yamledit import RefEdit, replace_history_refs, set_top_level_scalar
 
 Kind = Literal["background", "history", "skill"]
@@ -539,6 +541,44 @@ def _previous_text(entries: list[Entry], draft: Entry) -> tuple[str, str] | None
     return None
 
 
+def candidate_decisions(entries: list[Entry], draft: Entry) -> list[Decision]:
+    """Active decisions a promoted draft adds or rewords; each needs confirmation.
+
+    Compared with the predecessor itself, not the draft body, so editing the
+    draft cannot drop an entry from the list without removing the decision.
+    """
+    asset = draft.asset
+    if not isinstance(asset, HistoryAsset) or not is_promoted_history(asset.id):
+        return []
+    known = {
+        (decision.id, decision.summary)
+        for entry in entries
+        if isinstance(entry.asset, HistoryAsset)
+        and entry.asset.id == asset.previous_snapshot_id
+        for decision in entry.asset.decisions
+        if decision.status == "active"
+    }
+    return [
+        decision
+        for decision in asset.decisions
+        if decision.status == "active" and (decision.id, decision.summary) not in known
+    ]
+
+
+def _printable(text: str) -> str:
+    """Keep untrusted text on one line and free of terminal control sequences.
+
+    Space separators and the emoji joiner are ordinary text; control and bidi
+    characters stay escaped.
+    """
+    return "".join(
+        c
+        if c.isprintable() or c == "\u200d" or unicodedata.category(c) == "Zs"
+        else repr(c)[1:-1]
+        for c in text
+    )
+
+
 def render_draft(
     binding: Binding, draft: Entry, entries: list[Entry], suite_path: Path | None
 ) -> str:
@@ -558,6 +598,13 @@ def render_draft(
             lines.append(f"  static-only report: {state.static}")
         problems = _static_review(binding, draft, suite)
         lines.append("Static:  " + ("passed" if not problems else "; ".join(problems)))
+    candidates = candidate_decisions(entries, draft)
+    if candidates:
+        lines.append("Candidate decisions (unconfirmed; approve asks about each):")
+        lines.extend(
+            f"  - {item.id} ({item.date}): {_printable(item.summary)}"
+            for item in candidates
+        )
     previous = _previous_text(entries, draft)
     lines.append("")
     lines.append(draft.text)
@@ -716,6 +763,18 @@ def _run(
         verb = action
         if not confirmer.ask(f"Type the draft ID '{asset_id}' to {verb}: ", asset_id):
             raise ReviewError("Confirmation declined; nothing was changed")
+        candidates = candidate_decisions(entries, draft) if action == "approve" else []
+        for number, item in enumerate(candidates, 1):
+            if not confirmer.ask(
+                f"Candidate decision {number}/{len(candidates)}: "
+                f"{_printable(item.summary)}\n"
+                "Type 'yes' to publish it as an active decision: ",
+                "yes",
+            ):
+                raise ReviewError(
+                    "Confirmation declined; nothing was changed. Remove rejected "
+                    "entries from the draft and retry."
+                )
         unverified = (
             plan.skill is not None
             and action == "approve"

@@ -186,8 +186,11 @@ class SessionMismatch(VaultAccessError):
 
 
 def available(b, note):
-    if not note.session_ref:
-        return True
+    return not note.session_ref or find_snapshot(b, note) is not None
+
+
+def find_snapshot(b, note):
+    """The verified snapshot ``note.session_ref`` names, as (path, meta, raw)."""
     if note.session_ref.startswith(
         ("doc-work-", "doc-personal-", "doc-shared-")
     ) and not note.session_ref.startswith(f"doc-{b.vault}-"):
@@ -206,8 +209,8 @@ def available(b, note):
                 or digest(raw) != note.session_content_hash
             ):
                 raise SessionMismatch("Session reference mismatch")
-            return True
-    return False
+            return path, meta, raw
+    return None
 
 
 def rename_exclusive(temp: Path, target: Path) -> None:
