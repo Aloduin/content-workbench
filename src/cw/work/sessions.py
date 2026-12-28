@@ -160,9 +160,20 @@ def snapshot_body(raw: bytes) -> str:
 
 
 def validate(b, path):
-    raw = read_checked(
+    """Verify a snapshot and return it with LF endings, as it was published.
+
+    A Git checkout may convert to CRLF, so body and reference hashes use LF.
+    """
+    meta, raw, _ = _verify(b, path)
+    return meta, raw
+
+
+def _verify(b, path):
+    """As validate(), plus the bytes on disk that the checks were run against."""
+    stored = read_checked(
         b.source(b.vault, path.relative_to(b.home).as_posix()), MAX_BYTES * 8
     )
+    raw = stored.replace(b"\r\n", b"\n")
     try:
         start, header, body = _parts(raw)
         data = parse_yaml(header)
@@ -191,7 +202,7 @@ def validate(b, path):
             )
         ):
             raise ValueError
-        return meta, raw
+        return meta, raw, stored
     except (ValueError, TypeError, yaml.YAMLError, RecursionError, AttributeError):
         raise WorkbenchError("Invalid session snapshot") from None
 
@@ -320,18 +331,19 @@ def refresh(b, relative, doc_id, raw):
 def store(b, meta, body):
     for path in candidates(b, meta.tool):
         if meta.dedup_key.startswith("sha256:" + NAME.fullmatch(path.name).group(1)):
-            old, raw = validate(b, path)
+            old, raw, stored = _verify(b, path)
             if old.dedup_key == meta.dedup_key:
                 break
     else:
         path = publish(b, meta, body)
-        old, raw = validate(b, path)
+        old, raw, stored = _verify(b, path)
         if old != meta:
             raise VaultAccessError("Snapshot changed during publication")
     relative = path.relative_to(b.home).as_posix()
     doc_id = document_id(b.vault, relative)
     try:
-        refresh(b, relative, doc_id, raw)
+        # The index records the file as it is, matching what read_doc will hash.
+        refresh(b, relative, doc_id, stored)
     except (
         OSError,
         sqlite3.Error,

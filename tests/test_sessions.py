@@ -12,12 +12,14 @@ from cw.cli import app
 from cw.cli.common import TerminalConfirmer
 from cw.config import bind, initialize
 from cw.content.manifest import read_doc
+from cw.core.database import database
 from cw.core.exceptions import (
     ProjectError,
     UnsupportedFormatError,
     VaultAccessError,
     WorkbenchError,
 )
+from cw.core.hashing import digest
 from cw.doctor import diagnose
 from cw.llm.providers import OpenAICompatibleClient
 from cw.work import sessions
@@ -603,3 +605,47 @@ def test_parent_relative_input(env, monkeypatch):
     monkeypatch.chdir(repo)
     run((env[0], repo, Path("../log.txt")))
     assert len(snapshots(env)) == 1
+
+
+def test_index_uses_the_bytes_that_were_verified(env, monkeypatch):
+    """A change right after verification must not reach the index."""
+    env[2].write_text("hello\n", "utf8")
+    original, seen = sessions.read_checked, []
+
+    def read(path, limit):
+        data = original(path, limit)
+        if path.parent.name == "manual":
+            seen.append(data)
+            path.write_bytes(data + b"## injected\n")
+        return data
+
+    monkeypatch.setattr(sessions, "read_checked", read)
+    result = run(env)
+    with database(env[0].home) as db:
+        [row] = db.execute(
+            "SELECT content_hash FROM documents WHERE doc_id=?", (result["doc_id"],)
+        ).fetchall()
+    assert row["content_hash"] == digest(seen[0])
+    assert result["content_hash"] == digest(seen[0])
+
+
+@pytest.mark.parametrize("kind", ["function_call_output", "custom_tool_call_output"])
+def test_codex_tool_output_blocks_are_kept(env, kind):
+    """Codex sends tool output as input_text blocks."""
+    env = (env[0], env[1], env[2].with_suffix(".jsonl"))
+    log(env[2], env[1])
+    blocks = [
+        {"type": "input_text", "text": "exit code 0"},
+        {"type": "input_text", "text": f"token {SECRET}"},
+    ]
+    append_events(
+        env[2],
+        {
+            "timestamp": STAMP,
+            "type": "response_item",
+            "payload": {"type": kind, "output": blocks},
+        },
+    )
+    run(env, "codex")
+    text = snapshots(env)[0].read_text("utf8")
+    assert "> exit code 0" in text and SECRET not in text

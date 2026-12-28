@@ -67,6 +67,6 @@ uv run cw serve-mcp --vault personal
 | 客户端 | 版本与来源 | 握手名称 | 记录为 |
 | --- | --- | --- | --- |
 | Claude Code | 2.1.354，本机实测握手；`.mcp.json` 见 code.claude.com/docs/en/mcp | `claude-code` | `claude-code` |
-| Codex | openai/codex `ec64085fae93` 源码（`codex-rs/codex-mcp`、`rmcp-client`）；本机 0.177.4 尚未实测 | `codex-mcp-client` | `codex` |
+| Codex | openai/codex `ec64085fae93` 源码（`codex-rs/codex-mcp`、`rmcp-client`）；本机 0.180.0 实测握手与两个交接工具（2026-12-27，`codex exec`） | `codex-mcp-client` | `codex` |
 
 其他名称记为 `other`。握手名称由客户端自报，只用于标注来源，不授予权限。
