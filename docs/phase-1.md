@@ -79,7 +79,7 @@ uv run cw import-session chat.jsonl --vault work --tool claude-code --task feat/
 uv run cw import-session notes.md --vault work --tool manual --task feat/demo
 ```
 
-解析器 v1 依据 2026-12-21 本机日志字段核对。Claude Code 2.1.354 使用 `sessionId` 与 user/assistant 消息，Codex 0.177.4 使用 `session_meta.id` 和 `response_item`。仅保留对话、时间、工具名、参数规模与最长 2,000 字符的工具输出，超长输出整体省略。缺少会话身份或项目目录明确不符时拒绝。遇到解析器不认识的事件类型或内容结构时整份拒绝，客户端升级新增事件类型后需要先更新 cw。每次导入（含日志目录相符时）都须在真实终端输入显示的 Vault/项目/任务，非交互环境一律拒绝。manual 支持 Markdown 和 TXT，整篇脱敏，不推断角色或轮次。私钥起始标记缺少结束行时，从该处到文件末尾全部删除，确认前会提示行号与行数。
+解析器 v1 依据 2026-12-21 本机日志字段核对。Claude Code 2.1.354 使用 `sessionId` 与 user/assistant 消息，Codex 0.177.4 使用 `session_meta.id` 和 `response_item`。仅保留对话、时间、工具名、参数规模与最长 2,000 字符的工具输出，超长输出整体省略。Codex 0.180.0 的日志于 2026-12-27 复核可解析。缺少会话身份或项目目录明确不符时拒绝。遇到解析器不认识的事件类型或内容结构时整份拒绝，客户端升级新增事件类型后需要先更新 cw。每次导入（含日志目录相符时）都须在真实终端输入显示的 Vault/项目/任务，非交互环境一律拒绝。manual 支持 Markdown 和 TXT，整篇脱敏，不推断角色或轮次。私钥起始标记缺少结束行时，从该处到文件末尾全部删除，确认前会提示行号与行数。
 
 仅在 `sources/<vault>/conversations/<tool>/` 独占新建 Markdown。返回 JSON 含 `doc_id`、整份文件的 `content_hash` 和 `redaction_hits`。结构化快照可用 `cw read-doc` 按标题 `Turn 1` 或行号定位。相同任务和来源下，脱敏正文未变时复用原文件。manual 以本机规范化路径的哈希识别来源，移动文件会产生新身份。
 
@@ -105,3 +105,35 @@ uv run cw handoff from-session <doc_id> --vault work --task feat/demo
 - **超限**：`done` 与 `files` 不继承，模型给出超过 20 项时保留前 20 项并写入 `warnings`。其余列表超过 20 项，或合并后超过单份 Token 上限时拒绝写入，不删减已继承内容。可重试、调高 `max_tokens_per_note` 与 `max_tokens_total`，或改由 Agent 通过 `record_handoff` 写一份精简记录。
 
 命令只在 CLI 提供，没有 MCP 入口。返回 JSON 含 `id`、`task_key`、`expires_at`、`session_ref`、`previous_handoff_id`、`carried_over`、`tool`、`omitted_messages`、`shortened_messages`、`truncated`、`redactions` 和 `warnings`（截短的列表、被忽略的损坏交接单）。远程确认提问写在 stderr，stdout 只含结果。
+
+## 恢复到新机器
+
+索引不复制，一律在新机器重建。备份前先处理未完成的审批（`cw doctor` 会报告）。
+
+| 内容 | 轻量恢复 | 完整恢复 |
+| --- | --- | --- |
+| 仓库（含 `.cw/project.yaml`）与当前分支 | 需要 | 需要 |
+| `config/`、`vaults/<vault>/`、`vaults/shared/`、`state/<vault>/` | 需要 | 需要 |
+| `sources/` | 只补齐 Recipe 必需文件等索引硬依赖 | 全部获准的原文，含会话快照 |
+
+`config/` 中不应含密钥。密钥和离线词表缓存在新机器上另行配置，离线词表见 [README](../README.md)。恢复时保持 `allow_remote_llm: false`，需要时再开启。
+
+```sh
+uv tool install .
+cw init                  # 补齐缺失目录和模板，不覆盖已有文件
+cw index --vault work
+cw doctor --vault work   # 在仓库目录运行
+```
+
+轻量恢复后，未带回原文的交接单标记 `source_unavailable`，交接文本仍可用，`doctor` 仅警告，对应 `doc_id` 无法读取。Recipe 必需文件缺失时索引失败，权限被撤销的来源会被拒绝，两者都不按“原文缺失”处理。交接单超过有效期（默认 14 天）后不再注入上下文，文件仍保留。
+
+数据工作区用 Git 同步时，建议在其根目录忽略以下本机内容（`cw doctor` 会检查）：
+
+```gitignore
+/sources/*/conversations/
+/operations/
+/index/
+/packages/
+```
+
+因此会话快照默认不随 Git 同步，完整恢复需要另行备份。快照被转换为 CRLF 换行后仍可核验。

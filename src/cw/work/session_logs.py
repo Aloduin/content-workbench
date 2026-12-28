@@ -79,7 +79,9 @@ def output(value):
         return ""
     if isinstance(value, list):
         value = "\n".join(
-            string(x["text"]) for x in value if x["type"] in ("text", "output_text")
+            string(x["text"])
+            for x in value
+            if x["type"] in ("text", "input_text", "output_text")
         )
     value = string(value)
     return value if len(value) <= 2000 else "[output omitted]"

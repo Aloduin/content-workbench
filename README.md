@@ -2,7 +2,7 @@
 
 Context Workbench 将项目背景、决策历史和经审核的方法论，按任务配方编译成可追溯的上下文包。同一套资料可以交给支持 MCP 的 Agent 按需读取，也可以整理成带引用的摘要供网页版 AI 使用。
 
-**当前发布版本：`v0.1.0`（MVP Phase 1–5 完整基线）**；[V1.3 修订](docs/spec-v1.3-proposal.md)已采纳，正在按 M1.1–M1.8 分阶段实现（M1.1–M1.7 已实现，尚未发布；会话结束 Hook 已推迟，下一阶段为 M1.8）。v0.1.0 覆盖本地资产管理、知识蒸馏与 Skill Testing、四种文档解析与 L2 按需读取、L1 + L2/L3 上下文编译、Vault 隔离缓存与 Promote、网页版剪贴板交付以及 FastMCP stdio 服务（`cw init`、`cw index`、`cw search`、`cw distill`、`cw skill-test`、`cw compose`、`cw read-doc`、`cw promote`、`cw serve-mcp`）。
+**当前发布版本：`v0.1.0`（MVP Phase 1–5 完整基线）**；[V1.3 修订](docs/spec-v1.3-proposal.md)已采纳，正在按 M1.1–M1.8 分阶段实现（M1.1–M1.8 已实现，尚未发布；会话结束 Hook 已推迟）。v0.1.0 覆盖本地资产管理、知识蒸馏与 Skill Testing、四种文档解析与 L2 按需读取、L1 + L2/L3 上下文编译、Vault 隔离缓存与 Promote、网页版剪贴板交付以及 FastMCP stdio 服务（`cw init`、`cw index`、`cw search`、`cw distill`、`cw skill-test`、`cw compose`、`cw read-doc`、`cw promote`、`cw serve-mcp`）。
 
 ## 快速开始
 
@@ -68,7 +68,7 @@ V1.1、已采纳的 V1.2 与 V1.3 增量修订共同构成当前实施基线。�
 | M1.5 手动导入会话快照 | 已实现，未发布 |
 | M1.6 `cw state promote` 与 `cw handoff from-session` | 已实现，未发布 |
 | M1.7 MCP 交接工具与客户端配置 | 已实现（未发布）。会话结束 Hook 已推迟 |
-| M1.8 恢复与验收 | 待实现 |
+| M1.8 恢复与验收 | 已实现（未发布），已做真实跨工具切换。恢复步骤见 [Phase 1](docs/phase-1.md#恢复到新机器) |
 
 `uv run cw state promote <交接单 ID> --vault work` 把一份交接单转成 History 草稿，发布仍须 `cw review approve`。见 [Phase 2](docs/phase-2.md#从交接单提升为-history-草稿)。
 
