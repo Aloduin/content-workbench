@@ -1,6 +1,6 @@
 # Phase 5 FastMCP Server 与跨 Agent 验收
 
-> [V1.3](spec-v1.3-proposal.md) 已采纳。`--project-dir` 与 `compile_context` 的 `task` 参数已随 M1.3 实现，`include_work_state`（默认 true）已随 M1.4 实现；`record_handoff`、`get_work_state` 与 `cw client-config` 已实现，见 §4–5。Hook 尚未实现，`--with-hooks` 不可用。
+> [V1.3](spec-v1.3-proposal.md) 已采纳。`--project-dir` 与 `compile_context` 的 `task` 参数已随 M1.3 实现，`include_work_state`（默认 true）已随 M1.4 实现；`record_handoff`、`get_work_state` 与 `cw client-config` 已实现，见 §4–5。会话结束 Hook 已推迟出里程碑 1，没有 `--with-hooks`，会话用 `cw import-session` 手动导入。
 
 Phase 5 实现了进程启动时硬绑定单一 Vault 的 FastMCP stdio 服务（`cw serve-mcp`）和 MCP Tools（V1.1 的四个加 V1.3 的两个），与 CLI 共用同一套权限、索引、解析与编译核心，完成 Context Workbench MVP 全部工程闭环。
 
