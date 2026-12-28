@@ -7,10 +7,10 @@ import pytest
 import yaml
 from typer.testing import CliRunner
 
-from cw import from_session, handoff
 from cw.cli import app
 from cw.config import bind, initialize, load_settings
-from cw.exceptions import (
+from cw.content.indexer import index
+from cw.core.exceptions import (
     HandoffConflictError,
     HandoffError,
     RemotePolicyError,
@@ -18,12 +18,12 @@ from cw.exceptions import (
     VaultAccessError,
     WorkbenchError,
 )
-from cw.from_session import handoff_from_session
-from cw.indexer import index
-from cw.llm import LLMResponse, OpenAICompatibleClient
-from cw.promote import promote_handoff
-from cw.sessions import import_session
-from cw.tokenizer import estimate_tokens
+from cw.core.tokenizer import estimate_tokens
+from cw.llm.providers import LLMResponse, OpenAICompatibleClient
+from cw.work import from_session, handoff
+from cw.work.from_session import handoff_from_session
+from cw.work.promote import promote_handoff
+from cw.work.sessions import import_session
 
 runner = CliRunner()
 TASK = "feat/demo-1"

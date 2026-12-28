@@ -9,19 +9,19 @@ import pytest
 import yaml
 from typer.testing import CliRunner
 
-from cw import operations, review
-from cw.cli import TerminalConfirmer, app
-from cw.compiler import CompileRequest, compile_context
+from cw.cli import app
+from cw.cli.common import TerminalConfirmer
 from cw.config import bind, initialize
-from cw.database import database
-from cw.exceptions import OperationBusyError, OperationPendingError, ReviewError
-from cw.indexer import digest, index
-from cw.models import HEADINGS
-from cw.skill_eval import (
-    CaseEvalResult,
-    SkillEvalReport,
-    StaticCheckReport,
-)
+from cw.content import review
+from cw.content.indexer import index
+from cw.content.skill_eval import CaseEvalResult, SkillEvalReport, StaticCheckReport
+from cw.context.compiler import compile_context
+from cw.context.schema import CompileRequest
+from cw.core import operations
+from cw.core.database import database
+from cw.core.exceptions import OperationBusyError, OperationPendingError, ReviewError
+from cw.core.hashing import digest
+from cw.core.models import HEADINGS
 
 runner = CliRunner()
 
@@ -369,7 +369,7 @@ def test_recipe_added_during_review_is_noticed(world, home):
 HOLDER = """
 import sys
 from pathlib import Path
-from cw import operations
+from cw.core import operations
 from cw.config import bind
 with operations.vault_lock(bind(Path(sys.argv[1]), "work")):
     print("ready", flush=True)
@@ -379,7 +379,7 @@ with operations.vault_lock(bind(Path(sys.argv[1]), "work")):
 APPROVER = """
 import sys
 from pathlib import Path
-from cw import review
+from cw.content import review
 from cw.config import bind
 class C:
     def interactive(self): return True
@@ -822,7 +822,7 @@ def test_review_is_not_exposed_through_mcp(world):
 
 
 def test_yaml_edit_refuses_ambiguous_references():
-    from cw.yamledit import replace_history_refs
+    from cw.content.yamledit import replace_history_refs
 
     anchored = "l1_assets:\n  histories:\n    - id: &a h-old\n    - id: *a\n"
     with pytest.raises(ReviewError, match="unambiguously"):
@@ -833,7 +833,7 @@ def test_yaml_edit_refuses_ambiguous_references():
 
 
 def test_yaml_edit_quotes_ids_that_would_change_type():
-    from cw.yamledit import replace_history_refs
+    from cw.content.yamledit import replace_history_refs
 
     text, edits = replace_history_refs(
         "l1_assets:\n  histories:\n    - id: h-old\n", "h-old", "123"
@@ -843,7 +843,7 @@ def test_yaml_edit_quotes_ids_that_would_change_type():
 
 
 def test_yaml_edit_preserves_bom_and_other_references():
-    from cw.yamledit import replace_history_refs
+    from cw.content.yamledit import replace_history_refs
 
     text = (
         "\ufeffl1_assets:\n  histories:\n    - id: h-old\n    - id: h-old2\n"
@@ -874,7 +874,7 @@ def test_operation_lock_file_is_local_and_reusable(world, home):
     ],
 )
 def test_record_cannot_read_foreign_files(world, home, owner, path, monkeypatch):
-    from cw.exceptions import VaultAccessError
+    from cw.core.exceptions import VaultAccessError
 
     log = operations.OperationLog.begin(world, "approve", "x", [])
     raw = log.record.model_dump()
@@ -917,9 +917,9 @@ def test_threads_cannot_borrow_lock(world):
 def test_compile_holds_lock_during_snapshot(world, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
 
-    from cw import compiler
+    from cw.context import loading
 
-    original = compiler._load_asset_from_db
+    original = loading._load_asset_from_db
     checked = []
 
     def during_read(*args, **kwargs):
@@ -929,7 +929,7 @@ def test_compile_holds_lock_during_snapshot(world, monkeypatch):
             checked.append(True)
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(compiler, "_load_asset_from_db", during_read)
+    monkeypatch.setattr(loading, "_load_asset_from_db", during_read)
     result = compile_context(
         world, CompileRequest(task_prompt="x", recipe_id="r-hist"), save_package=False
     )

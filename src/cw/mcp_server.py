@@ -7,10 +7,12 @@ from typing import Literal
 
 from mcp.server.fastmcp import Context, FastMCP
 
-from . import compiler, distiller, handoff, indexer, manifest
 from .clients import tool_for_client
-from .exceptions import VaultAccessError
-from .vault import Binding
+from .content import distiller, indexer, manifest
+from .context import compiler, schema
+from .core.exceptions import VaultAccessError
+from .core.vault import Binding
+from .work import handoff
 
 SERVER_INSTRUCTIONS = (
     "Context Workbench MCP Server (Vault hard-bound at startup). "
@@ -75,7 +77,7 @@ def create_mcp_server(binding: Binding, project_dir: Path | None = None) -> Fast
         task: str | None = None,
         include_work_state: bool = True,
     ) -> dict[str, object]:
-        request = compiler.CompileRequest(
+        request = schema.CompileRequest(
             task_prompt=task_prompt,
             recipe_id=recipe_id,
             target_mode="mcp_agent",

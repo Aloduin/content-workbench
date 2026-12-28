@@ -50,12 +50,19 @@
 
 ### 修复
 
+- `settings.yaml` 的 `compiler.default_token_budget` 此前不被读取，现在是未指定 Recipe 时的总预算，`--token-budget` 与 Recipe 仍优先。改过该值的工作区，编译结果随之改变。`compiler` 节现在严格校验，未知键或非正整数使配置无效，错误信息指出字段名而不回显值。空的 `compiler:` 节按默认值处理。`cw init` 不再写入无人读取的 `tokenizer.default_encoding` 与 `compiler.version`，已有配置里的这两项任意取值仍可读取并被忽略。
+
 - git 子进程不再继承标准输入。在部分 Windows 环境上，`serve-mcp` 中解析分支名会因继承协议管道而长时间阻塞（M1.3 起存在）。
 
 - 深层嵌套的 `.cw/project.yaml` 按无效声明拒绝，不再以 `RecursionError` 崩溃（M1.3 遗留）。
 
 - M1.1 体检不再为 WAL 索引创建辅助文件。发现日志或并发变化时拒绝读取。离线词表检查直接核验磁盘缓存，不受进程内已加载词表影响。
 - 体检识别 Recipe 引用类型错配及 History 前序缺失、类型或项目不符。四类资产拒绝显式空版本，省略版本字段仍兼容。
+
+### 内部结构
+
+- `src/cw/` 按职责分为 `core`、`llm`、`content`、`work`、`context`、`cli` 六个包，编译过程和命令行拆为多个模块，默认 Prompt 改为 `llm/templates/` 下的文件，内容逐字不变。新增分层检查与编译输出基准测试。规范见 [V1.3 增补](docs/spec-v1.3-proposal.md)。
+- CLI 命令与帮助、MCP 工具、资产、索引和上下文包内容不变。Python 导入路径改变（如 `cw.compiler` 改为 `cw.context.compiler`，`cw.models` 改为 `cw.core.models`），不保留转发模块，直接导入内部模块的脚本需要更新。
 
 ### 兼容性
 

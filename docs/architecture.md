@@ -1,6 +1,6 @@
 # Context Workbench MVP 项目架构
 
-本文按 [V1.1 工程规范](spec-v1.1.txt) 和已采纳的 [V1.2 工程修订](spec-v1.2-proposal.md) 描述目标架构。
+本文按 [V1.1 工程规范](spec-v1.1.txt) 和已采纳的 [V1.2 工程修订](spec-v1.2-proposal.md) 描述目标架构。代码结构按 [V1.3 增补](spec-v1.3-proposal.md)分包。
 
 ## 里程碑 1 设计边界（V1.3，已采纳）
 
@@ -55,37 +55,55 @@ flowchart TD
 
 | 数据位置 | 责任与写入规则 |
 | --- | --- |
-| `config/settings.yaml` | 配置 Vault、可见 Scope、模型和默认预算。密钥只从环境变量或系统密钥管理读取 |
+| `config/settings.yaml` | 配置 Vault、可见 Scope、模型和默认预算（`compiler.default_token_budget`，仅在未指定 Recipe 时生效）。密钥只从环境变量或系统密钥管理读取 |
 | `sources/{personal,work,shared}/` | 用户维护原始课程、文档和会话。系统只读，解析器不回写。M1.5 起 `cw import-session` 是唯一例外，仅能在 `sources/<绑定 Vault>/conversations/` 独占新建 |
 | `vaults/{personal,work}/` | backgrounds、histories、skills 使用 Markdown 与 YAML Frontmatter，recipes 使用 YAML |
 | `vaults/shared/skills/` | 仅存人工显式发布并通过校验的共享 Skill 副本 |
-| `templates/` | 蒸馏与摘要 Prompt。缓存指纹同时包含版本和实际内容哈希 |
+| `templates/` | 蒸馏与摘要 Prompt，可按工作区修改。默认版本随软件发布在 `src/cw/llm/templates/`，`cw init` 只复制缺少的文件。缓存指纹同时包含版本和实际内容哈希 |
 | `index/context.db` | 资产元数据、FTS5、Manifest、L3 缓存。重建一个 Vault 时保留另一 Vault 的私有记录 |
 | `packages/<vault>/` | 每次编译的最终正文、依赖指纹和诊断记录。默认新建，不覆盖历史交付 |
 | `state/<vault>/` | 未审核的任务交接单，独占新建、不覆盖，随 Vault 同步，不进索引和 L1 |
 | `operations/<vault>/`、`operations/<vault>.lock` | review 审批的本地恢复记录和 Vault 互斥锁，不进 Git、索引或上下文，未完成记录阻止编译、搜索、普通索引与新的审批。手工修复后仅允许交互确认的 `cw index --rebuild --recover` 重建索引 |
 
+### 代码分层
+
+`src/cw/` 按职责分包。下表从低到高排列，模块只能引用同层或更低层，模块之间不得循环引用（函数内导入同样计算），由 `tests/test_layering.py` 检查。
+
+| 层 | 内容 |
+| --- | --- |
+| `core/` | 数据模型、异常、Vault 边界、SQLite、锁与恢复记录、分词估算、脱敏、哈希、转义、格式版本 |
+| `llm/` | Provider 配置与调用、外发策略、Prompt 读取与默认模板 |
+| `config.py` | 工作区设置与 Vault 绑定。它组合 `llm` 的设置模型，所以排在 `llm` 之上 |
+| `content/` | 资产与原始资料：索引、解析、缓存、蒸馏、审批、Skill 测试、引用检查 |
+| `work/` | 项目声明与任务、交接单、会话导入与提升 |
+| `context/` | 把资产、参考资料和工作状态编译为上下文包 |
+| 入口 | `cli/`、`mcp_server.py`、`clients.py`、`doctor.py` |
+
 ### 模块职责
 
 | 模块 | 输入与输出 | 约束 |
 | --- | --- | --- |
-| `cli.py`、`mcp_server.py` | 将命令或工具参数转换成请求，返回结果或错误 | 入口不自行查询 SQLite 或拼接上下文 |
-| `config.py`、`vault.py` | 从可信配置建立绑定，验证资产引用、doc_id、真实路径和写入目标 | 外部请求不能扩展权限 |
-| `models.py`、`exceptions.py` | Pydantic v2 定义资产、请求、结果与诊断，集中定义异常 | 区分越权、格式错误、状态不符和预算不足 |
-| `indexer.py` | 校验 Frontmatter，写元数据和 FTS5，执行检索 | 中文用 jieba 预分词，原文不改。启动检查 FTS5 |
-| `manifest.py` | 将文档解析为目录、摘要、定位区间，按选择器读取片段 | 读取前复核路径与当前内容哈希 |
-| `cache.py` | 存取 Manifest 和 L3 摘要，校验指纹，执行 Promote | 缓存命中仍需授权，Promote 仅新建草稿 |
-| `distiller.py`、`llm.py` | 处理课程、对话、项目文档，统一执行模型调用策略 | 只允许蒸馏、L3 与 from-session 调用模型处理原资料，禁止静默外发 |
-| `compiler.py` | 解析 Recipe，选择资产，调度 L2 或 L3，汇总 Debugger | CLI 和 MCP 共用同一个编译过程 |
-| `tokenizer.py`、`renderer.py` | 估算 Token、转义动态文本、按协议渲染正文 | 默认 cl100k_base，最终整包复核 |
-| `review.py`、`operations.py`、`yamledit.py` | 草稿审批、互斥锁与恢复记录、保留原文的 YAML 标量替换 | 仅 CLI 提供，要求真实终端，MCP 不导入。确认先于写入，写前复核全部输入 |
-| `project.py` | 读取 `.cw/project.yaml`、解析逻辑任务与 `task_key`、生成目录 slug | 声明按不可信输入处理，不授予权限，`vault` 与绑定不符时拒绝。只读，仅以参数列表调用 `git rev-parse` |
+| `cli/`、`mcp_server.py` | 将命令或工具参数转换成请求，返回结果或错误。`cli/__init__.py` 按帮助顺序注册全部命令，实现按命令组分文件 | 入口不自行查询 SQLite 或拼接上下文 |
+| `config.py`、`core/vault.py` | 从可信配置建立绑定，验证资产引用、doc_id、真实路径和写入目标 | 外部请求不能扩展权限 |
+| `core/models.py`、`core/exceptions.py` | Pydantic v2 定义资产与诊断，集中定义异常 | 区分越权、格式错误、状态不符和预算不足 |
+| `core/database.py`、`core/hashing.py` | 索引库结构与版本，内容哈希格式 | 索引版本不符时拒绝打开 |
+| `content/indexer.py` | 校验 Frontmatter，写元数据和 FTS5，执行检索 | 中文用 jieba 预分词，原文不改。启动检查 FTS5 |
+| `content/manifest.py` | 将文档解析为目录、摘要、定位区间，按选择器读取片段 | 读取前复核路径与当前内容哈希 |
+| `content/cache.py` | 存取 Manifest 和 L3 摘要，校验指纹，执行 Promote | 缓存命中仍需授权，Promote 仅新建草稿 |
+| `content/distiller.py`、`llm/` | 处理课程、对话、项目文档，统一执行模型调用策略 | 只允许蒸馏、L3 与 from-session 调用模型处理原资料，禁止静默外发 |
+| `context/compiler.py` | 解析 Recipe，确定路由和预算，依次调用下列步骤 | CLI 和 MCP 共用同一个编译过程 |
+| `context/loading.py`、`context/budget.py`、`context/report.py` | 选择并按状态过滤资产；分配预算，超限时逆序丢弃可选项；汇总 Debugger 并保存上下文包 | 必需项整份纳入或报错，不截断 |
+| `context/schema.py`、`context/delivery.py` | 编译请求与结果模型；复制到剪贴板和安全导出 | 导出不得写入 sources、配置、索引或其他 Vault |
+| `core/tokenizer.py`、`core/escaping.py`、`context/renderer.py`、`work/rendering.py` | 估算 Token、转义动态文本、按协议渲染正文与交接单 | 默认 cl100k_base，最终整包复核 |
+| `content/review.py`、`core/operations.py`、`content/yamledit.py` | 草稿审批、互斥锁与恢复记录、保留原文的 YAML 标量替换 | 审批仅 CLI 提供，要求真实终端，MCP 不导入。确认先于写入，写前复核全部输入 |
+| `content/asset_graph.py` | 资产之间的引用检查，审批与体检共用 | 只读 |
+| `work/project.py` | 读取 `.cw/project.yaml`、解析逻辑任务与 `task_key`、生成目录 slug | 声明按不可信输入处理，不授予权限，`vault` 与绑定不符时拒绝。只读，仅以参数列表调用 `git rev-parse` |
 | `clients.py` | 记录已核实的客户端握手名称，打印配置片段 | 只输出文本，不写文件，不授予权限 |
-| `handoff.py`、`redaction.py` | 交接单写入、读取复核与冲突检测，写前脱敏 | 交接单按不可信数据处理，不进索引和 L1。任务锁文件位于 `operations/<vault>/` 之外 |
-| `promote.py` | 把一份交接单确定性地转成 History 草稿 | 仅 CLI。持有 Vault 锁，只独占新建草稿，发布仍走 review |
-| `from_session.py` | 把一份导入快照交给模型，与前序合并后写入交接单 | 仅 CLI。拒绝条件在调用前检查，引用由 cw 填写，前序未解决项由 cw 继承 |
-| `session_logs.py`、`sessions.py` | 解析 Claude Code 和 Codex 日志、逐条脱敏、核验项目与快照引用，导入后刷新 L2 | 仅 CLI 导入。持有 Vault 锁时在目标目录写临时文件，独占重命名发布。索引失败可按完整去重键重试 |
-| `formats.py`、`doctor.py` | 声明各类文件支持的 `format_version` 区间，执行只读体检 | 高于上限 fail-closed 并提示升级。体检用只读连接，不联网、不建文件、不修复 |
+| `work/handoff.py`、`core/redaction.py` | 交接单写入、读取复核与冲突检测，写前脱敏 | 交接单按不可信数据处理，不进索引和 L1。任务锁文件位于 `operations/<vault>/` 之外 |
+| `work/promote.py` | 把一份交接单确定性地转成 History 草稿 | 仅 CLI。持有 Vault 锁，只独占新建草稿，发布仍走 review |
+| `work/from_session.py` | 把一份导入快照交给模型，与前序合并后写入交接单 | 仅 CLI。拒绝条件在调用前检查，引用由 cw 填写，前序未解决项由 cw 继承 |
+| `work/session_logs.py`、`work/sessions.py` | 解析 Claude Code 和 Codex 日志、逐条脱敏、核验项目与快照引用，导入后刷新 L2 | 仅 CLI 导入。持有 Vault 锁时在目标目录写临时文件，独占重命名发布。索引失败可按完整去重键重试 |
+| `core/formats.py`、`doctor.py` | 声明各类文件支持的 `format_version` 区间，执行只读体检 | 高于上限 fail-closed 并提示升级。体检用只读连接，不联网、不建文件、不修复 |
 
 入口依赖业务模块，业务模块依赖模型、权限和存储接口。底层模块不反向调用 CLI，也不读取客户端传入的 Vault。核心调用形式为 `compile_context(binding, request) -> CompileResult`，binding 由进程内部创建，独立于可序列化的 CompileRequest。
 

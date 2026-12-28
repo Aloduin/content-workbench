@@ -8,18 +8,19 @@ import pytest
 import yaml
 from typer.testing import CliRunner
 
-from cw import sessions
-from cw.cli import TerminalConfirmer, app
+from cw.cli import app
+from cw.cli.common import TerminalConfirmer
 from cw.config import bind, initialize
-from cw.doctor import diagnose
-from cw.exceptions import (
+from cw.content.manifest import read_doc
+from cw.core.exceptions import (
     ProjectError,
     UnsupportedFormatError,
     VaultAccessError,
     WorkbenchError,
 )
-from cw.llm import OpenAICompatibleClient
-from cw.manifest import read_doc
+from cw.doctor import diagnose
+from cw.llm.providers import OpenAICompatibleClient
+from cw.work import sessions
 
 SECRET = "sk-synthetic123456"
 STAMP = "2026-12-21T18:00:00Z"
@@ -301,7 +302,7 @@ def test_link_rejected(env, monkeypatch):
 
 
 def test_publish_isolated_from_operation_recovery(env, monkeypatch):
-    from cw.operations import pending
+    from cw.core.operations import pending
 
     b, _, path = env
     path.write_text("hello")
@@ -456,14 +457,14 @@ def test_abrupt_exit_before_publication_does_not_block_retry(env):
     import subprocess
     import sys
 
-    from cw.operations import pending
+    from cw.core.operations import pending
 
     binding, repo, path = env
     path.write_text(SECRET)
     child = """
 import os, sys
 from pathlib import Path
-from cw import sessions
+from cw.work import sessions
 from cw.config import bind
 home, repo, path = map(Path, sys.argv[1:])
 sessions.rename_exclusive = lambda *_: os._exit(17)

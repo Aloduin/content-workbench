@@ -5,13 +5,14 @@ import pytest
 import yaml
 from typer.testing import CliRunner
 
-from cw import distiller
 from cw.cli import app
 from cw.config import bind, initialize
-from cw.exceptions import RemotePolicyError, VaultAccessError, WorkbenchError
-from cw.indexer import digest, index
-from cw.llm import LLMResponse, canonical_params_hash
-from cw.models import HEADINGS, load_asset
+from cw.content import distiller
+from cw.content.indexer import index
+from cw.core.exceptions import RemotePolicyError, VaultAccessError, WorkbenchError
+from cw.core.hashing import digest
+from cw.core.models import HEADINGS, load_asset
+from cw.llm.providers import LLMResponse, canonical_params_hash
 
 
 class FakeLLMClient:

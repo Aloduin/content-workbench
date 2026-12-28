@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 from typing import Literal
 
-from .handoff import Tool
+from .work.handoff import Tool
 
 CLIENT_TOOLS: dict[str, Tool] = {
     "claude-code": "claude-code",

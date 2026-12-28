@@ -46,7 +46,7 @@ uv run cw compose --vault work --recipe recipe-tech-solution --task "评审方�
 
 - **状态与冲突拦截**：仅加载 `active` Background、`active` 且不在 `histories/drafts/` 的 History、`verified` Skill 和 `active` Recipe；`add_l1_ids` 不可绕过状态规则；同项目存在多个 `active` History 时直接报冲突停止。
 - **结构化历史渲染**：`<history_decisions>` 仅渲染 `active` 决策、`open`/`in_progress`/`blocked` 任务和 `open_questions`，`superseded` 决策与 `done` 任务写入 `debugger.excluded`。
-- **V1.2 Token 预算**：总预算 `total` 包含固定开销 `F = sum(max(reserve, actual))`，各层上限独立生效；必需项超限抛 `TokenBudgetError`；可选项按 `high` 优先、同级先 L1 后 L2、再按声明顺序整项装载（不截断资产）；最终整包渲染后再次估算，超限时逆序弹出可选项。
+- **V1.2 Token 预算**：总预算 `total` 依次取 `--token-budget`、Recipe、`settings.yaml` 的 `compiler.default_token_budget`（默认 8000）。`total` 包含固定开销 `F = sum(max(reserve, actual))`，各层上限独立生效；必需项超限抛 `TokenBudgetError`；可选项按 `high` 优先、同级先 L1 后 L2、再按声明顺序整项装载（不截断资产）；最终整包渲染后再次估算，超限时逆序弹出可选项。
 - **固定渲染顺序与安全转义**：所有动态内容经统一 XML 转义，`<security_notice type="package_level_trust_notice">` 位于首位，`<methodology_skills priority="strict_follow">` 始终位于正文最后。编译产物不可变保存于 `packages/<vault>/<package_id>.md`。
 
 ## 5. 项目声明与逻辑任务（M1.3）

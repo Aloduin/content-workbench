@@ -9,11 +9,12 @@ from typer.testing import CliRunner
 
 from cw.cli import app
 from cw.config import bind, initialize
-from cw.exceptions import VaultAccessError
-from cw.indexer import digest, index
+from cw.content.indexer import index
+from cw.core.exceptions import VaultAccessError
+from cw.core.hashing import digest
+from cw.core.models import HEADINGS, load_asset
+from cw.core.vault import Binding
 from cw.mcp_server import create_mcp_server
-from cw.models import HEADINGS, load_asset
-from cw.vault import Binding
 
 
 def _run(coro):

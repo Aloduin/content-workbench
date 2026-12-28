@@ -368,3 +368,14 @@ Hook 授权默认关闭。用户在仓库外的本机配置中绑定工具、Vau
 3. **审批方式**：approve 只接受交互终端中输入草稿 ID 确认，不提供 `--yes`，接受无法脚本化批量审核的代价。
 4. **Skill 审批前置条件**：没有 Skill Testing 报告时显示警告并要求再次输入确认，不直接拒绝；静态检查不通过时仍拒绝。
 5. **网页版交付**：`web_chat` 目标与 `mcp_agent` 一致，能确定 `task_key` 时默认注入交接单，可通过 `--work-state off` 关闭。
+
+## 增补：代码结构（2026-12-25 经用户确认）
+
+**条款修订**
+
+- V1.1 1.1 列出的 `src/cw/` 单层模块清单改为按职责分包：`core`、`llm`、`content`、`work`、`context`、`cli`，另有 `config.py`、`mcp_server.py`、`clients.py`、`doctor.py` 留在顶层。各模块职责以[架构设计](architecture.md)为准。
+- 分层由低到高为 core、llm、config、content、work、context、入口（cli、mcp_server、clients、doctor）。模块只能引用同层或更低层，不得循环引用，由 `tests/test_layering.py` 检查。
+- 默认 Prompt 由代码内字符串改为 `src/cw/llm/templates/` 下的文件，`cw init` 只复制缺少文件的规则不变。
+- V1.1 1.4 示例中的 `compiler.default_token_budget` 生效，作为未指定 Recipe 时的总预算。`cw init` 不再写入无人读取的 `tokenizer.default_encoding` 与 `compiler.version`。
+
+CLI 命令、MCP 工具、资产、索引和上下文包格式不变。Python 导入路径改变，旧路径不保留转发模块。
