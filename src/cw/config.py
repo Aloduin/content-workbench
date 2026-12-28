@@ -1,7 +1,7 @@
 import os
 import re
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import yaml
 from pydantic import (
@@ -12,10 +12,11 @@ from pydantic import (
     field_validator,
 )
 
-from .exceptions import VaultAccessError
-from .llm import DEFAULT_TEMPLATES, LLMSettings
-from .models import FOLDERS, Scope, parse_yaml
-from .vault import Binding, checked_path
+from .core.exceptions import VaultAccessError
+from .core.models import FOLDERS, Scope, parse_yaml
+from .core.vault import Binding, checked_path
+from .llm.prompts import default_templates
+from .llm.providers import LLMSettings
 
 VAULTS = ("personal", "work")
 
@@ -60,12 +61,28 @@ class Redaction(BaseModel):
         return values
 
 
+class Compiler(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # Total for a compile that names no Recipe; --token-budget overrides it.
+    default_token_budget: int = Field(default=8000, strict=True, gt=0)
+    # Written by releases up to 1.3 and never read, so any value is accepted.
+    version: Any = None
+
+
 class Settings(BaseModel):
     default_vault: Literal["personal", "work"] | None = None
     vaults: dict[str, Registration]
     llm: LLMSettings = Field(default_factory=LLMSettings)
+    compiler: Compiler = Field(default_factory=Compiler)
     work_state: WorkState = Field(default_factory=WorkState)
     redaction: Redaction = Field(default_factory=Redaction)
+
+    @field_validator("compiler", mode="before")
+    @classmethod
+    def _empty_section(cls, value):
+        # A bare "compiler:" loaded for as long as nothing read the section.
+        return {} if value is None else value
 
 
 def workspace(home: Path | None = None) -> Path:
@@ -77,7 +94,7 @@ def workspace(home: Path | None = None) -> Path:
 
 
 def initialize(home: Path) -> None:
-    from .database import database
+    from .core.database import database
 
     home = home.resolve()
     folders = ["config", "index", "templates", "vaults/shared/skills"]
@@ -97,7 +114,7 @@ def initialize(home: Path) -> None:
         folders.extend(f"sources/{scope}/{kind}" for kind in ("documents", "courses"))
     for folder in folders:
         checked_path(home, folder).mkdir(exist_ok=True, parents=True)
-    for name, content in DEFAULT_TEMPLATES.items():
+    for name, content in default_templates().items():
         tpl = checked_path(home, f"templates/{name}.md")
         if not tpl.exists():
             with tpl.open("x", encoding="utf8") as out:
@@ -135,8 +152,7 @@ def initialize(home: Path) -> None:
                     },
                 },
             },
-            "tokenizer": {"default_encoding": "cl100k_base"},
-            "compiler": {"version": "1.3.0", "default_token_budget": 8000},
+            "compiler": Compiler().model_dump(exclude={"version"}),
             "work_state": WorkState().model_dump(),
         }
         with config.open("x", encoding="utf8") as out:
@@ -152,7 +168,12 @@ def load_settings(home: Path) -> Settings:
         raise VaultAccessError("Run cw init first")
     try:
         return Settings.model_validate(parse_yaml(path.read_text("utf8")))
-    except (ValidationError, ValueError, yaml.YAMLError) as exc:
+    except ValidationError as exc:
+        # Name the field, never its value: settings may hold something private.
+        field = ".".join(str(part) for part in exc.errors()[0]["loc"])
+        detail = f" ({field})" if field else ""
+        raise VaultAccessError(f"Invalid workspace registry{detail}") from exc
+    except (ValueError, yaml.YAMLError) as exc:
         raise VaultAccessError("Invalid workspace registry") from exc
 
 

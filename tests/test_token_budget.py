@@ -1,11 +1,12 @@
 import pytest
 import yaml
 
-from cw.compiler import CompileRequest, compile_context
-from cw.config import bind, initialize
-from cw.exceptions import TokenBudgetError
-from cw.indexer import index
-from cw.models import HEADINGS
+from cw.config import bind, initialize, load_settings
+from cw.content.indexer import index
+from cw.context.compiler import compile_context
+from cw.context.schema import CompileRequest
+from cw.core.exceptions import TokenBudgetError, VaultAccessError
+from cw.core.models import HEADINGS
 
 
 @pytest.fixture
@@ -107,6 +108,74 @@ def _make_recipe(
             "output_requirements": ["输出结论"],
         },
     )
+
+
+def _set_compiler_settings(home, value):
+    path = home / "config/settings.yaml"
+    data = yaml.safe_load(path.read_text("utf8"))
+    data["compiler"] = value
+    path.write_text(yaml.safe_dump(data), "utf8")
+
+
+def test_default_budget_comes_from_settings_and_can_be_overridden(home):
+    work = bind(home, "work")
+    _make_recipe(home, "rec-own", total=7000)
+    index(work)
+    _set_compiler_settings(home, {"default_token_budget": 5000})
+
+    def total(**fields):
+        request = CompileRequest(task_prompt="预算来源", **fields)
+        return compile_context(work, request, save_package=False).debugger.budget_total
+
+    assert total() == 5000
+    assert total(recipe_id="rec-own") == 7000
+    assert total(token_budget=6000) == 6000
+    assert total(recipe_id="rec-own", token_budget=6000) == 6000
+
+
+def test_init_writes_only_settings_that_are_read(home):
+    data = yaml.safe_load((home / "config/settings.yaml").read_text("utf8"))
+    assert data["compiler"] == {"default_token_budget": 8000}
+    assert "tokenizer" not in data
+
+
+def test_settings_from_earlier_releases_still_load(home):
+    _set_compiler_settings(home, {"version": "1.3.0", "default_token_budget": 4000})
+    path = home / "config/settings.yaml"
+    data = yaml.safe_load(path.read_text("utf8"))
+    data["tokenizer"] = {"default_encoding": "cl100k_base"}
+    path.write_text(yaml.safe_dump(data), "utf8")
+
+    assert load_settings(home).compiler.default_token_budget == 4000
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"default_token_budget": 0},
+        {"default_token_budget": "8000"},
+        {"default_token_budget": True},
+        {"default_token_budgett": 8000},
+    ],
+)
+def test_unusable_compiler_settings_are_rejected(home, value):
+    _set_compiler_settings(home, value)
+    with pytest.raises(VaultAccessError):
+        load_settings(home)
+
+
+@pytest.mark.parametrize("value", [None, {"version": 2}, {"version": 1.3}])
+def test_sections_that_loaded_before_the_setting_was_read_still_load(home, value):
+    _set_compiler_settings(home, value)
+    assert load_settings(home).compiler.default_token_budget == 8000
+
+
+def test_invalid_settings_name_the_field_but_not_the_value(home):
+    _set_compiler_settings(home, {"default_token_budget": "do-not-echo"})
+    with pytest.raises(VaultAccessError) as caught:
+        load_settings(home)
+    assert "compiler.default_token_budget" in str(caught.value)
+    assert "do-not-echo" not in str(caught.value)
 
 
 def test_task_prompt_exceeding_total_budget_raises_fixed_error(home):

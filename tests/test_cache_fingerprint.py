@@ -4,21 +4,23 @@ import pytest
 import yaml
 from typer.testing import CliRunner
 
-from cw import cache, compiler
 from cw.cli import app
-from cw.compiler import CompileRequest, compile_context
 from cw.config import bind, initialize
-from cw.database import database
-from cw.exceptions import (
+from cw.content import cache
+from cw.content.indexer import index
+from cw.content.manifest import PARSER_VERSIONS
+from cw.context import compiler, delivery
+from cw.context.compiler import compile_context
+from cw.context.schema import CompileRequest
+from cw.core.database import database
+from cw.core.exceptions import (
     RemotePolicyError,
     TokenBudgetError,
     VaultAccessError,
     WorkbenchError,
 )
-from cw.indexer import index
-from cw.llm import LLMResponse, canonical_params_hash
-from cw.manifest import PARSER_VERSIONS
-from cw.models import HEADINGS, load_asset
+from cw.core.models import HEADINGS, load_asset
+from cw.llm.providers import LLMResponse, canonical_params_hash
 
 
 class FakeL3Client:
@@ -348,7 +350,7 @@ def test_l3_remote_policy_compression_and_clipboard_fallback(home, monkeypatch):
 
     # CLI --copy failure preserves saved package and does NOT claim copy succeeded
     monkeypatch.setattr(
-        compiler,
+        delivery,
         "copy_to_clipboard",
         lambda text: (False, "PyperclipException: headless display unavailable"),
     )

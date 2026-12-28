@@ -11,11 +11,12 @@ from typer.testing import CliRunner
 
 from cw.cli import app
 from cw.config import bind, initialize
-from cw.database import database
-from cw.exceptions import VaultAccessError, WorkbenchError
-from cw.indexer import digest, index, search
-from cw.models import HEADINGS, dump_asset, load_asset
-from cw.vault import is_draft_history_path
+from cw.content.indexer import index, search
+from cw.core.database import database
+from cw.core.exceptions import VaultAccessError, WorkbenchError
+from cw.core.hashing import digest
+from cw.core.models import HEADINGS, dump_asset, load_asset
+from cw.core.vault import is_draft_history_path
 
 
 @pytest.fixture

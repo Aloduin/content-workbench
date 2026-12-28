@@ -13,11 +13,12 @@ import pytest
 import yaml
 from typer.testing import CliRunner
 
-from cw import handoff
 from cw.cli import app
-from cw.compiler import CompileRequest, compile_context
 from cw.config import bind, initialize, load_settings
-from cw.exceptions import (
+from cw.content.indexer import index, search
+from cw.context.compiler import compile_context
+from cw.context.schema import CompileRequest
+from cw.core.exceptions import (
     HandoffConflictError,
     HandoffError,
     ProjectError,
@@ -25,11 +26,11 @@ from cw.exceptions import (
     VaultAccessError,
     WorkbenchError,
 )
-from cw.indexer import index, search
+from cw.core.operations import pending, vault_lock
+from cw.core.redaction import Redactor
+from cw.core.tokenizer import estimate_tokens
 from cw.mcp_server import create_mcp_server
-from cw.operations import pending, vault_lock
-from cw.redaction import Redactor
-from cw.tokenizer import estimate_tokens
+from cw.work import handoff
 
 runner = CliRunner()
 TASK = "feat/demo-1"
@@ -479,8 +480,8 @@ def test_session_reference_is_marked_unverified(home, repo):
 
 def test_session_reference_and_light_restore(home, repo, tmp_path):
     from cw.doctor import diagnose
-    from cw.handoff import describe_work_state
-    from cw.sessions import import_session
+    from cw.work.handoff import describe_work_state
+    from cw.work.sessions import import_session
 
     binding = bind(home, "work")
     path = tmp_path / "manual.txt"
@@ -712,9 +713,9 @@ def test_two_processes_only_one_wins(home, repo):
     first = record(home, repo)
     script = (
         "import sys, time, pathlib\n"
-        "from cw import handoff\n"
+        "from cw.work import handoff\n"
         "from cw.config import bind\n"
-        "from cw.exceptions import HandoffConflictError\n"
+        "from cw.core.exceptions import HandoffConflictError\n"
         "home, repo, previous, go = sys.argv[1:]\n"
         "binding = bind(pathlib.Path(home), 'work')\n"
         "print('ready', flush=True)\n"

@@ -2,11 +2,11 @@ import pytest
 import yaml
 
 from cw.config import bind, initialize
-from cw.database import database
-from cw.exceptions import UnsupportedFormatError, WorkbenchError
-from cw.formats import check_format_version, effective_version
-from cw.indexer import index
-from cw.models import HEADINGS, dump_asset, load_asset
+from cw.content.indexer import index
+from cw.core.database import database
+from cw.core.exceptions import UnsupportedFormatError, WorkbenchError
+from cw.core.formats import check_format_version, effective_version
+from cw.core.models import HEADINGS, dump_asset, load_asset
 
 
 @pytest.fixture

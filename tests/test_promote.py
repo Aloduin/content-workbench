@@ -8,22 +8,25 @@ import pytest
 import yaml
 from typer.testing import CliRunner
 
-from cw import handoff, operations, review
 from cw.cli import app
-from cw.compiler import CompileRequest, compile_context
 from cw.config import bind, initialize
-from cw.exceptions import (
+from cw.content import review
+from cw.content.indexer import index
+from cw.context.compiler import compile_context
+from cw.context.schema import CompileRequest
+from cw.core import operations
+from cw.core.exceptions import (
     OperationPendingError,
     ReviewError,
     UnsupportedFormatError,
     VaultAccessError,
     WorkbenchError,
 )
-from cw.indexer import index
-from cw.models import load_asset
-from cw.promote import promote_handoff
-from cw.sessions import SessionMismatch, import_session
-from cw.tokenizer import estimate_tokens
+from cw.core.models import load_asset
+from cw.core.tokenizer import estimate_tokens
+from cw.work import handoff
+from cw.work.promote import promote_handoff
+from cw.work.sessions import SessionMismatch, import_session
 
 runner = CliRunner()
 TASK = "feat/demo-1"

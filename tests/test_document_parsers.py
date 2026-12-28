@@ -7,10 +7,11 @@ from typer.testing import CliRunner
 
 from cw.cli import app
 from cw.config import bind, initialize
-from cw.database import database
-from cw.exceptions import DocumentReadError, VaultAccessError
-from cw.indexer import digest, index
-from cw.manifest import PARSER_VERSIONS, get_or_build_manifest, read_doc
+from cw.content.indexer import index
+from cw.content.manifest import PARSER_VERSIONS, get_or_build_manifest, read_doc
+from cw.core.database import database
+from cw.core.exceptions import DocumentReadError, VaultAccessError
+from cw.core.hashing import digest
 
 
 @pytest.fixture

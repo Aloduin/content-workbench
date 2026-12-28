@@ -2,16 +2,10 @@ import pytest
 import yaml
 
 from cw.config import bind, initialize, load_settings
-from cw.exceptions import RemotePolicyError, VaultAccessError, WorkbenchError
-from cw.llm import (
-    OpenAICompatibleClient,
-    ProviderConfig,
-    RemoteDisclosure,
-    enforce_remote_policy,
-    load_prompt,
-    resolve_provider,
-    wrap_untrusted_material,
-)
+from cw.core.exceptions import RemotePolicyError, VaultAccessError, WorkbenchError
+from cw.llm.policy import RemoteDisclosure, enforce_remote_policy
+from cw.llm.prompts import load_prompt, wrap_untrusted_material
+from cw.llm.providers import OpenAICompatibleClient, ProviderConfig, resolve_provider
 
 
 @pytest.fixture
@@ -249,7 +243,7 @@ def test_pi_cli_provider_defaults_remote_and_runs_without_shell(home, monkeypatc
         captured["kwargs"] = kwargs
         return FakeCompleted()
 
-    monkeypatch.setattr("cw.llm.shutil.which", lambda name: "/usr/bin/pi")
+    monkeypatch.setattr("cw.llm.providers.shutil.which", lambda name: "/usr/bin/pi")
     monkeypatch.setattr(subprocess, "run", fake_run)
 
     settings = load_settings(home)

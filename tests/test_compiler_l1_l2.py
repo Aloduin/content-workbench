@@ -6,11 +6,13 @@ import yaml
 from typer.testing import CliRunner
 
 from cw.cli import app
-from cw.compiler import CompileRequest, compile_context, export_rendered_context
 from cw.config import bind, initialize
-from cw.exceptions import VaultAccessError, WorkbenchError
-from cw.indexer import index
-from cw.models import HEADINGS
+from cw.content.indexer import index
+from cw.context.compiler import compile_context
+from cw.context.delivery import export_rendered_context
+from cw.context.schema import CompileRequest
+from cw.core.exceptions import VaultAccessError, WorkbenchError
+from cw.core.models import HEADINGS
 
 
 @pytest.fixture

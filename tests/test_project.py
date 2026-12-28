@@ -14,14 +14,15 @@ import yaml
 from mcp.server.fastmcp.exceptions import ToolError
 from typer.testing import CliRunner
 
-from cw import project
 from cw.cli import app
-from cw.compiler import CompileRequest, compile_context
 from cw.config import bind, initialize
-from cw.exceptions import ProjectError
-from cw.indexer import index
+from cw.content.indexer import index
+from cw.context.compiler import compile_context
+from cw.context.schema import CompileRequest
+from cw.core.exceptions import ProjectError
+from cw.core.tokenizer import estimate_tokens
 from cw.mcp_server import create_mcp_server
-from cw.tokenizer import estimate_tokens
+from cw.work import project
 
 runner = CliRunner()
 needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git not installed")

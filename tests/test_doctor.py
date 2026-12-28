@@ -15,9 +15,9 @@ from typer.testing import CliRunner
 
 from cw.cli import app
 from cw.config import bind, initialize
-from cw.indexer import index
-from cw.models import HEADINGS
-from cw.tokenizer import estimate_tokens
+from cw.content.indexer import index
+from cw.core.models import HEADINGS
+from cw.core.tokenizer import estimate_tokens
 
 runner = CliRunner()
 

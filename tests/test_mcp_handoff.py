@@ -18,9 +18,9 @@ from typer.testing import CliRunner
 
 from cw.cli import app
 from cw.config import bind, initialize
-from cw.indexer import index
+from cw.content.indexer import index
+from cw.core.tokenizer import estimate_tokens
 from cw.mcp_server import create_mcp_server
-from cw.tokenizer import estimate_tokens
 
 runner = CliRunner()
 TASK = "feat/demo-1"

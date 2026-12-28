@@ -5,9 +5,9 @@ import yaml
 from pydantic import ValidationError
 
 from cw.config import bind, initialize
-from cw.exceptions import VaultAccessError
-from cw.models import HEADINGS, dump_asset, load_asset
-from cw.vault import checked_path, is_draft_history_path
+from cw.core.exceptions import VaultAccessError
+from cw.core.models import HEADINGS, dump_asset, load_asset
+from cw.core.vault import checked_path, is_draft_history_path
 
 
 @pytest.mark.parametrize(
