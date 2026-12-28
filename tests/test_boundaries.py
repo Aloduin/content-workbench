@@ -5,6 +5,7 @@ import yaml
 from pydantic import ValidationError
 
 from cw.config import bind, initialize
+from cw.context.delivery import export_rendered_context
 from cw.core.exceptions import VaultAccessError
 from cw.core.models import HEADINGS, dump_asset, load_asset
 from cw.core.vault import checked_path, is_draft_history_path
@@ -191,3 +192,44 @@ def test_v12_asset_ref_and_draft_paths(tmp_path):
     ):
         with pytest.raises(VaultAccessError):
             work.asset_path("work", invalid_rel)
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "sources/work/documents/new.md",
+        "state/work/new.md",
+        "state/personal/new.md",
+        "operations/work/new.json",
+        "templates/l3_digest_v1.md",
+    ],
+)
+def test_export_cannot_write_into_protected_folders(tmp_path, target):
+    initialize(tmp_path)
+    # Made on demand by the first approval, so init does not create it.
+    (tmp_path / "operations/work").mkdir(parents=True)
+    path = tmp_path / target
+    before = path.read_bytes() if path.exists() else None
+
+    with pytest.raises(VaultAccessError):
+        export_rendered_context(bind(tmp_path, "work"), path, "text", force=True)
+
+    assert (path.read_bytes() if path.exists() else None) == before
+
+
+@pytest.mark.parametrize("spelling", ["verbatim", "admin_share", "letter_case"])
+def test_export_is_not_fooled_by_another_spelling(tmp_path, spelling):
+    initialize(tmp_path)
+    folder = (tmp_path / "sources/work/documents").resolve()
+    alias = {
+        "verbatim": Path(f"\\\\?\\{folder}"),
+        "admin_share": Path(f"\\\\localhost\\{folder.drive[:1]}${str(folder)[2:]}"),
+        "letter_case": folder.parents[2] / "SOURCES/work/documents",
+    }[spelling]
+    if not alias.is_dir():
+        pytest.skip("this system does not reach the folder by that spelling")
+
+    with pytest.raises(VaultAccessError):
+        export_rendered_context(bind(tmp_path, "work"), alias / "new.md", "text")
+
+    assert not (folder / "new.md").exists()

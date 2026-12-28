@@ -1,4 +1,5 @@
 import json
+import re
 import uuid
 
 import pytest
@@ -382,3 +383,22 @@ def test_web_chat_off_warns_and_cli_export_protection(home, tmp_path):
     )
     assert r3.exit_code == 0, r3.output
     assert "Overwrote existing file" in r3.output
+
+
+@pytest.mark.parametrize(
+    ("arguments", "option"),
+    [
+        (["--task", "t", "--token-budget", "0"], "--token-budget"),
+        (["--task", "  "], "--task"),
+        (["--task", "t", "--add-l2", "not/an/id"], "--add-l2"),
+        (["--task", "t", "--recipe", "not/an/id"], "--recipe"),
+    ],
+)
+def test_compose_reports_an_invalid_option_without_a_traceback(home, arguments, option):
+    result = CliRunner().invoke(app, ["compose", "--vault", "work", *arguments])
+
+    assert result.exit_code == 2, result.exception
+    # CI forces colour, which splits an option name with escape codes.
+    output = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
+    assert option in output
+    assert "not/an/id" not in output

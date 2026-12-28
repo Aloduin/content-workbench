@@ -811,6 +811,20 @@ def test_list_and_show_are_read_only_and_need_no_terminal(world, home):
     assert snapshot(home, *STATE) == before
 
 
+def test_list_shows_brackets_in_a_draft_as_plain_text(home):
+    data = background() | {"project": "demo [/] [red]x"}
+    put(home, "vaults/work/backgrounds/bg-1.md", data, "正文")
+
+    result = runner.invoke(
+        app,
+        ["review", "list", "--vault", "work", "--home", str(home)],
+        env={"COLUMNS": "200"},
+    )
+
+    assert result.exit_code == 0, result.exception
+    assert "demo [/] [red]x" in result.stdout
+
+
 def test_review_is_not_exposed_through_mcp(world):
     from cw import mcp_server
 

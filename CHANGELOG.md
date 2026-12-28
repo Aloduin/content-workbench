@@ -50,6 +50,11 @@
 
 ### 修复
 
+- `cw compose --export` 现在拒绝写入 `state/`、`operations/` 与 `templates/`，此前 `--force` 可覆盖交接单、审批恢复记录和提示词模板。受保护目录的判断改为同时核对文件系统身份：Windows 上用 `\\?\` 前缀或本机共享（`\\localhost\C$\…`）拼写的路径此前可写入包括 `sources/` 在内的任何受保护目录。
+- 外部资料标签的 `scope`、`path`、`hash` 属性转义引号，含引号的文件名不能再向提示词标签注入属性（Windows 文件名本身不允许双引号）。
+- `cw review list` 的表格按纯文本显示单元格，草稿字段中的 `[...]` 不再被当作排版标记，此前可使命令崩溃。
+- `cw compose` 的无效参数值（如 `--token-budget 0`）按参数错误报告（退出码 2，指出选项名且不回显值），不再输出异常堆栈。
+
 - `settings.yaml` 的 `compiler.default_token_budget` 此前不被读取，现在是未指定 Recipe 时的总预算，`--token-budget` 与 Recipe 仍优先。改过该值的工作区，编译结果随之改变。`compiler` 节现在严格校验，未知键或非正整数使配置无效，错误信息指出字段名而不回显值。空的 `compiler:` 节按默认值处理。`cw init` 不再写入无人读取的 `tokenizer.default_encoding` 与 `compiler.version`，已有配置里的这两项任意取值仍可读取并被忽略。
 
 - git 子进程不再继承标准输入。在部分 Windows 环境上，`serve-mcp` 中解析分支名会因继承协议管道而长时间阻塞（M1.3 起存在）。

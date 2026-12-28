@@ -51,7 +51,7 @@ def review_list(
     table = Table("ID", "Type", "Project", "Date", "Source", "Skill test")
     for row in rows:
         table.add_row(*row.values())
-    Console().print(table)
+    Console(markup=False, highlight=False).print(table)
 
 
 @review_app.command("show")

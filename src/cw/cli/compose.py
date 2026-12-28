@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from pydantic import ValidationError
 from rich.console import Console
 from rich.table import Table
 
@@ -14,6 +15,14 @@ from ..content import cache
 from ..context import compiler, delivery, schema
 from ..core.exceptions import WorkbenchError
 from .common import Home, ProjectDir, Vault, confirm_remote, fail
+
+# The command line option behind each request field that can fail validation.
+REQUEST_OPTIONS = {
+    "task_prompt": "--task",
+    "recipe_id": "--recipe",
+    "add_l2_doc_ids": "--add-l2",
+    "token_budget": "--token-budget",
+}
 
 
 def compose(
@@ -63,18 +72,25 @@ def compose(
         raise typer.BadParameter("Expected --work-state on or off")
     try:
         binding = bind(workspace(home), vault)
-        req = schema.CompileRequest(
-            task_prompt=task,
-            recipe_id=recipe,
-            target_mode=target,  # type: ignore[arg-type]
-            add_l1_ids=list(add_l1 or []),
-            add_l2_doc_ids=list(add_l2 or []),
-            l3_mode=l3_mode,  # type: ignore[arg-type]
-            token_budget=token_budget,
-            project_dir=project_dir or Path.cwd(),
-            task=task_name,
-            include_work_state=work_state == "on",
-        )
+        try:
+            req = schema.CompileRequest(
+                task_prompt=task,
+                recipe_id=recipe,
+                target_mode=target,  # type: ignore[arg-type]
+                add_l1_ids=list(add_l1 or []),
+                add_l2_doc_ids=list(add_l2 or []),
+                l3_mode=l3_mode,  # type: ignore[arg-type]
+                token_budget=token_budget,
+                project_dir=project_dir or Path.cwd(),
+                task=task_name,
+                include_work_state=work_state == "on",
+            )
+        except ValidationError as exc:
+            error = exc.errors()[0]
+            field = str(error["loc"][0])
+            raise typer.BadParameter(
+                error["msg"], param_hint=f"'{REQUEST_OPTIONS.get(field, field)}'"
+            ) from None
         result = compiler.compile_context(binding, req, confirm=confirm_remote)
         export_info: dict[str, object] | None = None
         if export is not None:
