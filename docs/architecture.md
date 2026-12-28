@@ -93,7 +93,7 @@ flowchart TD
 | `content/distiller.py`、`llm/` | 处理课程、对话、项目文档，统一执行模型调用策略 | 只允许蒸馏、L3 与 from-session 调用模型处理原资料，禁止静默外发 |
 | `context/compiler.py` | 解析 Recipe，确定路由和预算，依次调用下列步骤 | CLI 和 MCP 共用同一个编译过程 |
 | `context/loading.py`、`context/budget.py`、`context/report.py` | 选择并按状态过滤资产；分配预算，超限时逆序丢弃可选项；汇总 Debugger 并保存上下文包 | 必需项整份纳入或报错，不截断 |
-| `context/schema.py`、`context/delivery.py` | 编译请求与结果模型；复制到剪贴板和安全导出 | 导出不得写入 sources、配置、索引或其他 Vault |
+| `context/schema.py`、`context/delivery.py` | 编译请求与结果模型；复制到剪贴板和安全导出 | 导出不得写入 sources、配置、索引、交接单（state）、审批记录（operations）、模板或其他 Vault 与 shared |
 | `core/tokenizer.py`、`core/escaping.py`、`context/renderer.py`、`work/rendering.py` | 估算 Token、转义动态文本、按协议渲染正文与交接单 | 默认 cl100k_base，最终整包复核 |
 | `content/review.py`、`core/operations.py`、`content/yamledit.py` | 草稿审批、互斥锁与恢复记录、保留原文的 YAML 标量替换 | 审批仅 CLI 提供，要求真实终端，MCP 不导入。确认先于写入，写前复核全部输入 |
 | `content/asset_graph.py` | 资产之间的引用检查，审批与体检共用 | 只读 |

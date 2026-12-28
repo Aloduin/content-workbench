@@ -35,7 +35,7 @@ uv run cw read-doc <doc_id> --vault work --start-paragraph 1 --end-paragraph 5
 # 使用 Recipe 编译 MCP Agent 的 L1 + L2 上下文包
 uv run cw compose --vault work --recipe recipe-tech-solution --task "评审单卡推理方案"
 
-# 导出正文到文件（默认拒绝覆盖；--force 可覆盖并显示原文件信息，始终禁止覆盖 sources/）
+# 导出正文到文件（默认拒绝覆盖；--force 可覆盖并显示原文件信息，始终禁止写入 sources/、config/、index/、state/、operations/、templates/ 及其他 Vault 与 shared）
 uv run cw compose --vault work --recipe recipe-tech-solution --task "评审单卡推理方案" --export ./out/context.xml
 
 # web_chat + l3_mode=off：仅编译 L1，并在 Debugger 中明确警告原始资料未提供

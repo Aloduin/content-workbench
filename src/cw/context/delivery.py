@@ -22,6 +22,17 @@ def copy_to_clipboard(text: str) -> tuple[bool, str | None]:
     return True, None
 
 
+def _is_inside(path: Path, root: Path) -> bool:
+    """Whether writing to path would write into root, however path is spelled."""
+    if path.is_relative_to(root.resolve()):
+        return True
+    # A \\?\ prefix, a network share of the local disk or another letter case
+    # all compare unequal as text, so ask the filesystem as well.
+    return root.is_dir() and any(
+        parent.is_dir() and parent.samefile(root) for parent in path.parents
+    )
+
+
 def export_rendered_context(
     binding: Binding,
     export_path: Path,
@@ -29,7 +40,7 @@ def export_rendered_context(
     *,
     force: bool = False,
 ) -> dict[str, object]:
-    """Safely export rendered_context without touching sources/ or other Vaults."""
+    """Export rendered_context anywhere but the folders the workbench owns."""
     raw_target = export_path.expanduser()
     parent = raw_target.parent
     if not parent.exists():
@@ -44,16 +55,16 @@ def export_rendered_context(
         home / "sources",
         home / "config",
         home / "index",
+        home / "state",
+        home / "operations",
+        home / "templates",
         home / "vaults" / other_vault,
         home / "vaults" / "shared",
         home / "packages" / other_vault,
     ]
     for root in forbidden_roots:
-        try:
-            resolved.relative_to(root.resolve())
-        except ValueError:
-            continue
-        raise VaultAccessError(f"Export target is inside protected path: {root}")
+        if _is_inside(resolved, root):
+            raise VaultAccessError(f"Export target is inside protected path: {root}")
 
     if resolved.exists():
         if resolved.is_dir():
